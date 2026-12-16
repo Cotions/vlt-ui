@@ -204,10 +204,14 @@ export function buildSrcDoc({ html, css, js, w, h, avoid, seed, themeCss, token,
   };
   // JSON in a non-executed <script>; escape "<" so no value can close the tag.
   const initJson = JSON.stringify(init).replace(/</g, "\\u003c");
+  // The pack's code sits in its own block: it may declare its own rng or
+  // starPath (const { rng } = ctx) without clashing with the parameters.
   const userScript = safeJs.trim()
     ? `<script>
 window.__pfxRun && window.__pfxRun(function (ctx, rng, starPath) {
+{
 ${safeJs}
+}
 });
 </script>`
     : "";

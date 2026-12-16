@@ -515,7 +515,7 @@ export const AI_PROMPT_TEMPLATE = `Create a decorative profile banner overlay ef
 
 Environment rules:
 - The effect renders in a transparent overlay filling a dark creator profile banner (pointer-events: none).
-- Keep the left side (where the avatar and creator name sit) mostly clear — use \`ctx.avoid\` ({ x1, x2, y1, y2 }) to place hanging or dense ornaments outside it.
+- Draw edge-to-edge across the full banner width (0..ctx.w) so there is never an abrupt vertical cutoff line. The host app renders a frosted-glass plate behind the creator's avatar and name for readability — use \`ctx.avoid\` ({ x1, x2, y1, y2 }) only as a soft focal-point hint (e.g. place hero silhouettes on the open side while letting ambient texture, particles, and glow flow across the whole width).
 - Use the app's CSS theme variables so it adapts to any color theme:
   --accent, --accent-rgb, --glow, --glow-rgb, --bg, --surface, --text, --muted
 - In JS, \`ctx\` provides:

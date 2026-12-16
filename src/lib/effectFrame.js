@@ -1,0 +1,239 @@
+// Pure helpers for the sandboxed effect iframe (CustomEffectFrame): the srcdoc
+// builder, the in-frame runtime source and the host <-> frame message protocol.
+// No React and no DOM access here so it can be unit-tested with `node --test`.
+//
+// Protocol (every message carries the frame's `token`; both sides also check
+// `event.source`):
+//   host -> frame  { type: "pfx-size",  token, w, h, avoid }
+//   host -> frame  { type: "pfx-theme", token, css, vars }
+//   frame -> host  { type: "pfx-ready",  token, rev }          after the pack JS ran
+//   frame -> host  { type: "pfx-reload", token, rev, reason }  pack can't take the change live
+//   frame -> host  { type: "pfx-error",  token, message }
+
+export const MSG = Object.freeze({
+  SIZE: "pfx-size",
+  THEME: "pfx-theme",
+  READY: "pfx-ready",
+  RELOAD: "pfx-reload",
+  ERROR: "pfx-error",
+});
+
+// Theme CSS custom properties copied from the host document into the sandboxed
+// effect iframe so user CSS & JS always match the active theme. Keep in step with
+// the "Runtime Contract" section of vlt-styles/AGENTS.md.
+export const THEME_VARS = Object.freeze([
+  "--bg", "--surface", "--surface-2", "--border", "--edge",
+  "--text", "--text-dim", "--muted",
+  "--accent", "--accent-hover", "--accent-bright", "--accent-light", "--accent-text", "--accent-rgb",
+  "--glow", "--glow-rgb", "--on-accent", "--on-glow",
+]);
+
+// `style` is anything with getPropertyValue (a CSSStyleDeclaration in the browser).
+export function readThemeVars(style) {
+  const vars = {};
+  for (const name of THEME_VARS) {
+    const val = String(style?.getPropertyValue?.(name) ?? "").trim();
+    if (val) vars[name] = val;
+  }
+  return vars;
+}
+
+export function themeVarsToCss(vars) {
+  return Object.entries(vars || {})
+    .map(([name, val]) => `${name}: ${val};`)
+    .join(" ");
+}
+
+export function sameAvoid(a, b) {
+  if (!a || !b) return !a && !b;
+  return a.x1 === b.x1 && a.y1 === b.y1 && a.x2 === b.x2 && a.y2 === b.y2;
+}
+
+export function normalizeAvoid(avoid) {
+  if (!avoid || typeof avoid !== "object") return null;
+  const { x1, y1, x2, y2 } = avoid;
+  return { x1, y1, x2, y2 };
+}
+
+// True when the pack runs any script. Such packs may have read ctx.w/h or theme
+// colours once at start, so they need a reload unless they registered handlers.
+export function packHasScript(effect) {
+  return Boolean(String(effect?.js || "").trim()) || /<script[\s>]/i.test(String(effect?.html || ""));
+}
+
+// What the running frame should be told, given what it already has (`sent`) and
+// the host's current values (`next`). Both are { w, h, avoid, themeCss, themeVars }.
+export function diffFrameState(sent, next, token) {
+  const out = [];
+  if (!sent || !next) return out;
+  if (sent.w !== next.w || sent.h !== next.h || !sameAvoid(sent.avoid, next.avoid)) {
+    out.push({ type: MSG.SIZE, token, w: next.w, h: next.h, avoid: normalizeAvoid(next.avoid) });
+  }
+  if (sent.themeCss !== next.themeCss) {
+    out.push({ type: MSG.THEME, token, css: next.themeCss, vars: { ...(next.themeVars || {}) } });
+  }
+  return out;
+}
+
+export function isFrameMessage(data, token) {
+  return Boolean(data) && typeof data === "object" && data.token === token && typeof data.type === "string";
+}
+
+export function escapeCloseTag(str, tag) {
+  return String(str || "").replace(new RegExp(`</${tag}`, "gi"), `<\\/${tag}`);
+}
+
+// Runs inside the iframe, before the pack's own script. It exposes
+// window.__pfxRun(fn) for the pack script and posts pfx-ready once the document
+// (and so the pack script) has run. Written in ES5 for old embedded engines.
+export const FRAME_RUNTIME = String.raw`(function () {
+  var INIT = JSON.parse(document.getElementById("pfx-init").textContent);
+  var cleanups = [];
+  var resizeHandlers = [];
+  var themeHandlers = [];
+  var reloadAsked = false;
+  function post(msg) {
+    msg.token = INIT.token;
+    try { window.parent.postMessage(msg, "*"); } catch (_) {}
+  }
+  function reportError(err) {
+    var msg;
+    try { msg = err && err.message ? err.message : String(err); } catch (_) { msg = "Unknown error"; }
+    post({ type: "pfx-error", message: msg });
+  }
+  window.addEventListener("error", function (e) { reportError(e.error || e.message); });
+  window.addEventListener("unhandledrejection", function (e) { reportError(e.reason); });
+
+  function rng(str) {
+    var s = 1;
+    var src = str == null ? INIT.seed : String(str);
+    for (var i = 0; i < src.length; i++) s = (s * 31 + src.charCodeAt(i)) % 2147483647 || 1;
+    return function () { return (s = (s * 16807) % 2147483647) / 2147483647; };
+  }
+  function starPath(s) {
+    var k = s * 0.12;
+    return "M0 " + (-s) + "C" + k + " " + (-k) + " " + k + " " + (-k) + " " + s + " 0C" + k + " " + k + " " + k + " " + k + " 0 " + s + "C" + (-k) + " " + k + " " + (-k) + " " + k + " " + (-s) + " 0C" + (-k) + " " + (-k) + " " + (-k) + " " + (-k) + " 0 " + (-s) + "Z";
+  }
+  function register(list) {
+    return function (fn) {
+      if (typeof fn !== "function") return function () {};
+      list.push(fn);
+      return function () {
+        var i = list.indexOf(fn);
+        if (i >= 0) list.splice(i, 1);
+      };
+    };
+  }
+  function emit(list, arg) {
+    var fns = list.slice();
+    for (var i = 0; i < fns.length; i++) {
+      try { fns[i](arg); } catch (err) { reportError(err); }
+    }
+  }
+  function askReload(reason) {
+    if (reloadAsked) return;
+    reloadAsked = true;
+    post({ type: "pfx-reload", rev: INIT.rev, reason: reason });
+  }
+
+  var ctx = {
+    root: document.getElementById("root"),
+    w: INIT.w,
+    h: INIT.h,
+    avoid: INIT.avoid,
+    seed: INIT.seed,
+    rng: rng,
+    starPath: starPath,
+    reducedMotion: !!(window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches),
+    onCleanup: function (fn) { if (typeof fn === "function") cleanups.push(fn); },
+    onResize: register(resizeHandlers),
+    onTheme: register(themeHandlers),
+  };
+  window.ctx = ctx;
+
+  window.addEventListener("message", function (e) {
+    if (e.source !== window.parent) return;
+    var d = e.data;
+    if (!d || typeof d !== "object" || d.token !== INIT.token) return;
+    if (d.type === "pfx-size") {
+      var w = Number(d.w), h = Number(d.h);
+      if (!(w > 0) || !(h > 0)) return;
+      ctx.w = w;
+      ctx.h = h;
+      ctx.avoid = d.avoid || null;
+      if (resizeHandlers.length) emit(resizeHandlers, { w: ctx.w, h: ctx.h, avoid: ctx.avoid });
+      else if (INIT.script) askReload("size");
+    } else if (d.type === "pfx-theme") {
+      var el = document.getElementById("pfx-theme");
+      if (el) el.textContent = ":root { " + String(d.css || "") + " }";
+      if (themeHandlers.length) emit(themeHandlers, { vars: d.vars || {} });
+      else if (INIT.script) askReload("theme");
+    }
+  });
+
+  window.addEventListener("beforeunload", function () {
+    for (var i = 0; i < cleanups.length; i++) {
+      try { cleanups[i](); } catch (_) {}
+    }
+  });
+
+  window.__pfxRun = function (fn) {
+    window.__pfxRun = null;
+    try { fn.call(window, ctx, rng, starPath); } catch (err) { reportError(err); }
+  };
+
+  function ready() { post({ type: "pfx-ready", rev: INIT.rev }); }
+  if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", ready);
+  else ready();
+})();`;
+
+// The pack script runs in its own function scope (so it may `return` early and
+// declare names like `onResize` freely) and in its own <script> element (so a
+// syntax error in it is reported instead of killing the runtime).
+export function buildSrcDoc({ html, css, js, w, h, avoid, seed, themeCss, token, rev = 0 }) {
+  const safeCss = escapeCloseTag(css, "style");
+  const safeJs = escapeCloseTag(js, "script");
+  const init = {
+    w,
+    h,
+    avoid: normalizeAvoid(avoid),
+    seed: String(seed ?? ""),
+    token,
+    rev,
+    script: packHasScript({ html, js }),
+  };
+  // JSON in a non-executed <script>; escape "<" so no value can close the tag.
+  const initJson = JSON.stringify(init).replace(/</g, "\\u003c");
+  const userScript = safeJs.trim()
+    ? `<script>
+window.__pfxRun && window.__pfxRun(function (ctx, rng, starPath) {
+${safeJs}
+});
+</script>`
+    : "";
+
+  return `<!doctype html>
+<html>
+<head>
+<meta charset="utf-8" />
+<style id="pfx-theme">:root { ${escapeCloseTag(themeCss, "style")} }</style>
+<style>
+  *, *::before, *::after { box-sizing: border-box; }
+  html, body {
+    margin: 0; padding: 0; width: 100%; height: 100%;
+    overflow: hidden; background: transparent; pointer-events: none;
+  }
+  #root { position: relative; width: 100%; height: 100%; overflow: hidden; }
+</style>
+<style id="user-css">${safeCss}</style>
+</head>
+<body>
+<div id="root">${html || ""}</div>
+<script type="application/json" id="pfx-init">${initJson}</script>
+<script>
+${FRAME_RUNTIME}
+</script>
+${userScript}
+</body>
+</html>`;
+}

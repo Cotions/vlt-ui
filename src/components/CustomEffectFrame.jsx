@@ -1,147 +1,129 @@
-import { useEffect, useId, useMemo, useState } from "react";
+import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
+import {
+  MSG, buildSrcDoc, diffFrameState, isFrameMessage, normalizeAvoid, readThemeVars, themeVarsToCss,
+} from "../lib/effectFrame.js";
 
-// Theme CSS custom properties copied from the host document into the sandboxed
-// effect iframe so user CSS & JS always match the active theme.
-const THEME_VARS = [
-  "--bg", "--surface", "--surface-2", "--border", "--edge",
-  "--text", "--text-dim", "--muted",
-  "--accent", "--accent-hover", "--accent-bright", "--accent-text", "--accent-rgb",
-  "--glow", "--glow-rgb", "--on-accent", "--on-glow",
-];
-
-function readHostThemeVars() {
-  const cs = getComputedStyle(document.documentElement);
-  return THEME_VARS
-    .map(name => {
-      const val = cs.getPropertyValue(name).trim();
-      return val ? `${name}: ${val};` : "";
-    })
-    .filter(Boolean)
-    .join(" ");
+function readHostTheme() {
+  const vars = readThemeVars(getComputedStyle(document.documentElement));
+  return { vars, css: themeVarsToCss(vars) };
 }
 
-function escapeCloseTag(str, tag) {
-  return String(str || "").replace(new RegExp(`</${tag}`, "gi"), `<\\/${tag}`);
-}
-
-function buildSrcDoc({ html, css, js, w, h, avoid, seed, themeCss, token }) {
-  const safeCss = escapeCloseTag(css, "style");
-  const safeJs = escapeCloseTag(js, "script");
-  const initPayload = JSON.stringify({ w, h, avoid: avoid || null, seed: String(seed || ""), token });
-
-  return `<!doctype html>
-<html>
-<head>
-<meta charset="utf-8" />
-<style>
-  :root { ${themeCss} }
-  *, *::before, *::after { box-sizing: border-box; }
-  html, body {
-    margin: 0; padding: 0; width: 100%; height: 100%;
-    overflow: hidden; background: transparent; pointer-events: none;
-  }
-  #root { position: relative; width: 100%; height: 100%; overflow: hidden; }
-</style>
-<style id="user-css">${safeCss}</style>
-</head>
-<body>
-<div id="root">${html || ""}</div>
-<script>
-(function () {
-  var INIT = ${initPayload};
-  var cleanups = [];
-  function reportError(err) {
-    try {
-      var msg = err && err.message ? err.message : String(err);
-      window.parent.postMessage({ type: "pfx-error", token: INIT.token, message: msg }, "*");
-    } catch (_) {}
-  }
-  window.addEventListener("error", function (e) { reportError(e.error || e.message); });
-  window.addEventListener("unhandledrejection", function (e) { reportError(e.reason); });
-
-  function rng(str) {
-    var s = 1;
-    var src = str == null ? INIT.seed : String(str);
-    for (var i = 0; i < src.length; i++) s = (s * 31 + src.charCodeAt(i)) % 2147483647 || 1;
-    return function () { return (s = (s * 16807) % 2147483647) / 2147483647; };
-  }
-  function starPath(s) {
-    var k = s * 0.12;
-    return "M0 " + (-s) + "C" + k + " " + (-k) + " " + k + " " + (-k) + " " + s + " 0C" + k + " " + k + " " + k + " " + k + " 0 " + s + "C" + (-k) + " " + k + " " + (-k) + " " + k + " " + (-s) + " 0C" + (-k) + " " + (-k) + " " + (-k) + " " + (-k) + " 0 " + (-s) + "Z";
-  }
-
-  var ctx = {
-    root: document.getElementById("root"),
-    w: INIT.w,
-    h: INIT.h,
-    avoid: INIT.avoid,
-    seed: INIT.seed,
-    rng: rng,
-    starPath: starPath,
-    reducedMotion: !!(window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches),
-    onCleanup: function (fn) { if (typeof fn === "function") cleanups.push(fn); },
+// Snapshot the frame document is built from. It only changes when the pack
+// content/seed changes or the running frame asks for a reload, so size and
+// theme changes reach a live frame by postMessage instead of a full reload.
+function makeBoot({ effect, seed, w, h, avoid, theme }, rev) {
+  return {
+    rev,
+    html: effect?.html || "",
+    css: effect?.css || "",
+    js: effect?.js || "",
+    seed: String(seed ?? ""),
+    w,
+    h,
+    avoid: normalizeAvoid(avoid),
+    themeCss: theme.css,
+    themeVars: theme.vars,
   };
-  window.ctx = ctx;
-
-  window.addEventListener("beforeunload", function () {
-    for (var i = 0; i < cleanups.length; i++) {
-      try { cleanups[i](); } catch (_) {}
-    }
-  });
-
-  try {
-    ${safeJs}
-  } catch (err) {
-    reportError(err);
-  }
-})();
-</script>
-</body>
-</html>`;
 }
 
 // Sandboxed transparent iframe that runs any HTML/CSS/JS profile effect.
 export default function CustomEffectFrame({ effect, seed, w, h, avoid, onError }) {
   const token = `pfx-${useId()}`;
-  const [themeCss, setThemeCss] = useState(readHostThemeVars);
+  const frameRef = useRef(null);
+  const [theme, setTheme] = useState(readHostTheme);
 
-  // Stay in sync when the user switches or previews a theme.
+  const live = Boolean(effect && w && h);
+  const [boot, setBoot] = useState(() => (live ? makeBoot({ effect, seed, w, h, avoid, theme }, 0) : null));
+
+  // Rebuild only when the pack itself changes (by content, not object identity).
+  if (!live) {
+    if (boot) setBoot(null);
+  } else if (
+    !boot
+    || boot.html !== (effect.html || "")
+    || boot.css !== (effect.css || "")
+    || boot.js !== (effect.js || "")
+    || boot.seed !== String(seed ?? "")
+  ) {
+    setBoot(makeBoot({ effect, seed, w, h, avoid, theme }, (boot?.rev ?? -1) + 1));
+  }
+
+  const latestRef = useRef(null);
+  const bootRef = useRef(boot);
+  const sentRef = useRef(null); // what the running frame has; null until pfx-ready
+  const onErrorRef = useRef(onError);
+
+  const push = () => {
+    const win = frameRef.current?.contentWindow;
+    const sent = sentRef.current;
+    const next = latestRef.current;
+    if (!win || !sent || !next || sent.rev !== bootRef.current?.rev) return;
+    for (const msg of diffFrameState(sent, next, token)) win.postMessage(msg, "*");
+    sentRef.current = { ...next, rev: sent.rev };
+  };
+  const pushRef = useRef(push);
+
+  useLayoutEffect(() => {
+    bootRef.current = boot;
+    if (!boot || sentRef.current?.rev !== boot.rev) sentRef.current = null;
+  }, [boot]);
+
+  useLayoutEffect(() => {
+    latestRef.current = { w, h, avoid: normalizeAvoid(avoid), themeCss: theme.css, themeVars: theme.vars };
+    onErrorRef.current = onError;
+    pushRef.current = push;
+  });
+
+  // Forward size/avoid/theme changes into the running frame (no-op when unchanged).
+  useEffect(() => { pushRef.current(); });
+
+  // Stay in sync when the user switches or previews a theme; ignore unrelated
+  // class/style mutations that leave the theme vars untouched.
   useEffect(() => {
-    const sync = () => setThemeCss(readHostThemeVars());
+    const sync = () => {
+      const next = readHostTheme();
+      setTheme(prev => (prev.css === next.css ? prev : next));
+    };
+    sync();
     const mo = new MutationObserver(sync);
     mo.observe(document.documentElement, { attributes: true, attributeFilter: ["style", "class"] });
     return () => mo.disconnect();
   }, []);
 
   useEffect(() => {
-    if (!onError) return;
     const onMsg = e => {
-      if (e.data?.type === "pfx-error" && e.data?.token === token) {
-        onError(e.data.message);
+      const win = frameRef.current?.contentWindow;
+      if (!win || e.source !== win || !isFrameMessage(e.data, token)) return;
+      const data = e.data;
+      if (data.type === MSG.ERROR) {
+        onErrorRef.current?.(data.message);
+        return;
+      }
+      const current = bootRef.current;
+      if (!current || data.rev !== current.rev) return;
+      if (data.type === MSG.READY) {
+        sentRef.current = { ...current };
+        pushRef.current();
+      } else if (data.type === MSG.RELOAD) {
+        // The pack can't take this change live (no ctx.onResize / ctx.onTheme
+        // handler): rebuild the frame from the latest values, like before.
+        sentRef.current = null;
+        const next = latestRef.current;
+        setBoot(b => (b && b.rev === data.rev
+          ? { ...b, ...next, rev: b.rev + 1 }
+          : b));
       }
     };
     window.addEventListener("message", onMsg);
     return () => window.removeEventListener("message", onMsg);
-  }, [onError, token]);
+  }, [token]);
 
-  const srcDoc = useMemo(() => {
-    if (!effect || !w || !h) return "";
-    return buildSrcDoc({
-      html: effect.html,
-      css: effect.css,
-      js: effect.js,
-      w,
-      h,
-      avoid,
-      seed,
-      themeCss,
-      token,
-    });
-  }, [effect, seed, w, h, avoid, themeCss, token]);
+  const srcDoc = useMemo(() => (boot ? buildSrcDoc({ ...boot, token }) : ""), [boot, token]);
 
-  if (!srcDoc) return null;
+  if (!live || !srcDoc) return null;
   return (
     <iframe
+      ref={frameRef}
       className="pfx-frame"
       title=""
       aria-hidden="true"

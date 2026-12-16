@@ -63,7 +63,7 @@ export default function ProfileEffect({
     <div className="pfx" ref={ref} aria-hidden="true">
       {size && (
         <CustomEffectFrame
-          key={`${spec.id}:${spec.html?.length}:${spec.css?.length}:${spec.js?.length}:${size.w}x${size.h}`}
+          key={`${spec.id}:${spec.html?.length}:${spec.css?.length}:${spec.js?.length}`}
           effect={spec}
           seed={seed}
           w={size.w}

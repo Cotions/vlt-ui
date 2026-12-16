@@ -261,3 +261,18 @@
 .pack-note { margin: 0; font-size: var(--fs-sm); color: var(--muted); line-height: 1.5; }
 .pack-note code { font-family: var(--mono); color: var(--accent-text); }
 .pack-activate-check { margin-bottom: 0; }
+
+.pfx-mock-glass {
+  position: relative;
+  z-index: 2;
+  display: inline-flex;
+  align-items: center;
+  gap: 14px;
+  padding: 10px 16px 10px 10px;
+  border-radius: 14px;
+  background: rgba(12, 14, 20, 0.56);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  max-width: 100%;
+}

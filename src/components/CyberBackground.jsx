@@ -277,7 +277,7 @@ function CustomAppBackground({ bg }) {
   return (
     <div className="cyber-bg" aria-hidden="true">
       <CustomEffectFrame
-        key={`${bg.id}:${bg.html?.length}:${bg.css?.length}:${bg.js?.length}:${size.w}x${size.h}`}
+        key={`${bg.id}:${bg.html?.length}:${bg.css?.length}:${bg.js?.length}`}
         effect={bg}
         seed="app-bg"
         w={size.w}

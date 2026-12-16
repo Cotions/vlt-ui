@@ -93,11 +93,13 @@ function EffectPreviewBox({ effect, kind, onError }) {
           onError={onError}
         />
       </div>
-      <div className="pfx-mock-avatar" aria-hidden="true">N</div>
-      <div className="pfx-mock-id">
-        <div className="pfx-mock-name">Nova Atelier</div>
-        <div className="pfx-mock-handle">@nova_atelier</div>
-        <div className="pfx-mock-sub">142 posts &middot; 3 accounts</div>
+      <div className="pfx-mock-glass">
+        <div className="pfx-mock-avatar" aria-hidden="true">N</div>
+        <div className="pfx-mock-id">
+          <div className="pfx-mock-name">Nova Atelier</div>
+          <div className="pfx-mock-handle">@nova_atelier</div>
+          <div className="pfx-mock-sub">142 posts &middot; 3 accounts</div>
+        </div>
       </div>
     </div>
   );

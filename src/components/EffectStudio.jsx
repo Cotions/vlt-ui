@@ -25,7 +25,7 @@ const SEEDS = ["Nova Atelier", "Kuro Studio", "Sora Visuals", "Mina Works"];
 const TABS = [
   { id: "html",  label: "HTML",  placeholder: "<!-- Optional HTML / SVG markup -->\n<div class=\"glow\"></div>" },
   { id: "css",   label: "CSS",   placeholder: "/* Styles & @keyframes (theme vars like var(--glow) work here) */" },
-  { id: "js",    label: "JS",    placeholder: "// Optional script — ctx gives { root, w, h, avoid, seed, rng, starPath, reducedMotion, onCleanup }" },
+  { id: "js",    label: "JS",    placeholder: "// Optional script — ctx gives { root, w, h, avoid, seed, rng, starPath, reducedMotion, onCleanup, onResize, onTheme }" },
   { id: "guide", label: "Guide" },
 ];
 
@@ -69,11 +69,13 @@ function PreviewBanner({ effect, seed, width, height, replayKey, showSafe, onErr
             <span>avoid ({avoid.x2}×{avoid.y2})</span>
           </div>
         )}
-        <div className="pfx-mock-avatar" aria-hidden="true">{seed.slice(0, 1).toUpperCase()}</div>
-        <div className="pfx-mock-id">
-          <div className="pfx-mock-name">{seed}</div>
-          <div className="pfx-mock-handle">@{seed.toLowerCase().replace(/\s+/g, "_")}</div>
-          <div className="pfx-mock-sub">142 posts &middot; 3 accounts</div>
+        <div className="pfx-mock-glass">
+          <div className="pfx-mock-avatar" aria-hidden="true">{seed.slice(0, 1).toUpperCase()}</div>
+          <div className="pfx-mock-id">
+            <div className="pfx-mock-name">{seed}</div>
+            <div className="pfx-mock-handle">@{seed.toLowerCase().replace(/\s+/g, "_")}</div>
+            <div className="pfx-mock-sub">142 posts &middot; 3 accounts</div>
+          </div>
         </div>
       </div>
     </div>
@@ -422,6 +424,8 @@ export default function EffectStudio({ initial, onSave, onCancel, mode = "profil
                     <li><code>ctx.starPath(size)</code> — 4-point sparkle SVG path</li>
                     <li><code>ctx.reducedMotion</code> — respects OS reduced-motion setting</li>
                     <li><code>ctx.onCleanup(fn)</code> — cancel animation frames on unload</li>
+                    <li><code>ctx.onResize(fn)</code> — <code>{"{ w, h, avoid }"}</code> on resize; without it the effect restarts</li>
+                    <li><code>ctx.onTheme(fn)</code> — <code>{"{ vars }"}</code> after a theme switch; without it JS effects restart</li>
                   </ul>
                 </div>
                 <div>

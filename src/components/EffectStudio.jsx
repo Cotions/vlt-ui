@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
+import { createPortal } from "react-dom";
 import Icon from "./Icon";
 import CustomEffectFrame from "./CustomEffectFrame";
 import {
@@ -253,7 +254,10 @@ export default function EffectStudio({ initial, onSave, onCancel, mode = "profil
 
   const tabFilled = { html: !!html.trim(), css: !!css.trim(), js: !!js.trim() };
 
-  return (
+  // Portalled to <body>: the studio can open from a banner whose ancestors carry
+  // a transform (page entry animations), which would otherwise become the
+  // containing block for the fixed overlay and squeeze it into the banner.
+  return createPortal(
     <div className="pfx-studio-overlay" onClick={e => e.target === e.currentTarget && onCancel()}>
       <div className="pfx-studio" role="dialog" aria-modal="true" aria-label={isBg ? "Background Studio" : "Profile Effect Studio"}>
         <div className="pfx-studio-head">
@@ -459,6 +463,7 @@ export default function EffectStudio({ initial, onSave, onCancel, mode = "profil
           )}
         </div>
       </div>
-    </div>
+    </div>,
+    document.body,
   );
 }

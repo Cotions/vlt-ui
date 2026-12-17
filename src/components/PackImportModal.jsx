@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import Icon from "./Icon";
 import CustomEffectFrame from "./CustomEffectFrame";
 import { themeColors } from "../lib/theme";
@@ -288,7 +289,10 @@ export default function PackImportModal({
     }
   }
 
-  return (
+  // Portalled to <body>: hosts open this from inside their Settings modal, whose
+  // overflow and entry-animation transform would otherwise clip it to the
+  // Settings box.
+  return createPortal(
     <div className="modal-overlay" onClick={onClose} role="dialog" aria-modal="true" aria-label="Import style pack">
       <div className="modal pack-modal" onClick={e => e.stopPropagation()}>
         <div className="pack-modal-head">
@@ -559,6 +563,7 @@ export default function PackImportModal({
           </div>
         )}
       </div>
-    </div>
+    </div>,
+    document.body,
   );
 }

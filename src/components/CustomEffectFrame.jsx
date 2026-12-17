@@ -31,8 +31,15 @@ export default function CustomEffectFrame({ effect, seed, w, h, avoid, onError }
   const token = `pfx-${useId()}`;
   const frameRef = useRef(null);
   const [theme, setTheme] = useState(readHostTheme);
+  const [visible, setVisible] = useState(() => (typeof document === "undefined" ? true : !document.hidden));
 
-  const live = Boolean(effect && w && h);
+  useEffect(() => {
+    const onVis = () => setVisible(!document.hidden);
+    document.addEventListener("visibilitychange", onVis);
+    return () => document.removeEventListener("visibilitychange", onVis);
+  }, []);
+
+  const live = Boolean(visible && effect && w && h);
   const [boot, setBoot] = useState(() => (live ? makeBoot({ effect, seed, w, h, avoid, theme }, 0) : null));
 
   // Rebuild only when the pack itself changes (by content, not object identity).

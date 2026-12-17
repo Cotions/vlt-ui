@@ -527,6 +527,7 @@ Environment rules:
   - ctx.starPath(size): 4-point sparkle SVG path centered at 0,0
   - ctx.reducedMotion: boolean
   - ctx.onCleanup(fn): register cleanup (e.g. cancelAnimationFrame)
+  - ctx.onPointer(fn): hover only, fn({ x, y, inside }) in frame px while the cursor is over it, then once inside:false when it leaves; returns an unsubscribe. ctx.pointer holds the last one (null before any)
 
 Design I want: [describe your effect here, e.g. falling cherry blossoms / neon rain / hanging lanterns]`;
 
@@ -787,5 +788,6 @@ Environment rules:
   - ctx.rng(seed?): deterministic random () => 0..1
   - ctx.reducedMotion: boolean
   - ctx.onCleanup(fn): register cleanup (e.g. cancelAnimationFrame)
+  - ctx.onPointer(fn): hover only, fn({ x, y, inside }) in frame px while the cursor is over it, then once inside:false when it leaves; returns an unsubscribe. ctx.pointer holds the last one (null before any)
 
 Background style I want: [describe your background here, e.g. subtle falling snow / matrix hex rain / slow aurora waves]`;

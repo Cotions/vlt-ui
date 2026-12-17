@@ -6,6 +6,7 @@
 // `event.source`):
 //   host -> frame  { type: "pfx-size",  token, w, h, avoid }
 //   host -> frame  { type: "pfx-theme", token, css, vars }
+//   host -> frame  { type: "pfx-pointer", token, x, y, inside }  hover only, see pointerMessage
 //   frame -> host  { type: "pfx-ready",  token, rev }          after the pack JS ran
 //   frame -> host  { type: "pfx-reload", token, rev, reason }  pack can't take the change live
 //   frame -> host  { type: "pfx-error",  token, message }
@@ -13,6 +14,7 @@
 export const MSG = Object.freeze({
   SIZE: "pfx-size",
   THEME: "pfx-theme",
+  POINTER: "pfx-pointer",
   READY: "pfx-ready",
   RELOAD: "pfx-reload",
   ERROR: "pfx-error",
@@ -75,6 +77,28 @@ export function diffFrameState(sent, next, token) {
   return out;
 }
 
+// The pfx-pointer message to send one frame for the cursor's latest position,
+// or null when it needs none. `prev` is the last pointer message the frame got
+// (null before any), `rect` the frame's getBoundingClientRect() (null to skip
+// reading it), `point` the cursor's client position (null once it left the
+// window), `view` the viewport size { w, h }. x and y are CSS pixels from the
+// frame's top-left corner. A frame hears about the cursor only while it is
+// inside the frame, plus one inside:false when it leaves the frame, the frame
+// goes off-screen or the cursor leaves the window.
+export function pointerMessage(prev, rect, point, view, token) {
+  const shown = Boolean(rect) && rect.width > 0 && rect.height > 0
+    && rect.right > 0 && rect.bottom > 0 && rect.left < view.w && rect.top < view.h;
+  const left = prev?.inside ? { type: MSG.POINTER, token, x: prev.x, y: prev.y, inside: false } : null;
+  if (!point || !shown) return left;
+  const x = point.x - rect.left;
+  const y = point.y - rect.top;
+  if (!(x >= 0 && y >= 0 && x < rect.width && y < rect.height)) {
+    return prev?.inside ? { ...left, x, y } : null;
+  }
+  if (prev?.inside && prev.x === x && prev.y === y) return null;
+  return { type: MSG.POINTER, token, x, y, inside: true };
+}
+
 export function isFrameMessage(data, token) {
   return Boolean(data) && typeof data === "object" && data.token === token && typeof data.type === "string";
 }
@@ -91,6 +115,7 @@ export const FRAME_RUNTIME = String.raw`(function () {
   var cleanups = [];
   var resizeHandlers = [];
   var themeHandlers = [];
+  var pointerHandlers = [];
   var reloadAsked = false;
   function post(msg) {
     msg.token = INIT.token;
@@ -148,6 +173,9 @@ export const FRAME_RUNTIME = String.raw`(function () {
     onCleanup: function (fn) { if (typeof fn === "function") cleanups.push(fn); },
     onResize: register(resizeHandlers),
     onTheme: register(themeHandlers),
+    // Hover only: the frame never takes clicks. Last position, or null.
+    pointer: null,
+    onPointer: register(pointerHandlers),
   };
   window.ctx = ctx;
 
@@ -168,6 +196,12 @@ export const FRAME_RUNTIME = String.raw`(function () {
       if (el) el.textContent = ":root { " + String(d.css || "") + " }";
       if (themeHandlers.length) emit(themeHandlers, { vars: d.vars || {} });
       else if (INIT.script) askReload("theme");
+    } else if (d.type === "pfx-pointer") {
+      var px = Number(d.x), py = Number(d.y);
+      if (!isFinite(px) || !isFinite(py)) return;
+      ctx.pointer = { x: px, y: py, inside: !!d.inside };
+      // Nothing to reload for: a pack without a handler just reads ctx.pointer.
+      if (pointerHandlers.length) emit(pointerHandlers, { x: px, y: py, inside: !!d.inside });
     }
   });
 

@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import vm from "node:vm";
 import {
   FRAME_RUNTIME, MSG, THEME_VARS, buildSrcDoc, diffFrameState, isFrameMessage,
-  packHasScript, readThemeVars, sameAvoid, themeVarsToCss,
+  packHasScript, pointerMessage, readThemeVars, sameAvoid, themeVarsToCss,
 } from "../src/lib/effectFrame.js";
 import { PHOSPHOR } from "../src/lib/theme.js";
 
@@ -200,4 +200,69 @@ test("runtime: onCleanup handlers run on unload", () => {
   const f = bootFrame({ js: "window.done = 0; ctx.onCleanup(function () { window.done++; }); ctx.onCleanup(function () { throw 1; });" });
   f.unload();
   assert.equal(f.window.done, 1);
+});
+
+// --- Pointer (hover) feed ---------------------------------------------------
+
+const VIEW = { w: 1000, h: 800 };
+const RECT = { left: 100, top: 50, right: 400, bottom: 170, width: 300, height: 120 };
+const ptr = (x, y, inside) => ({ type: MSG.POINTER, token: TOKEN, x, y, inside });
+
+test("pointerMessage: frame coordinates while inside, only on change", () => {
+  assert.deepEqual(pointerMessage(null, RECT, { x: 130, y: 60 }, VIEW, TOKEN), ptr(30, 10, true));
+  assert.equal(pointerMessage({ x: 30, y: 10, inside: true }, RECT, { x: 130, y: 60 }, VIEW, TOKEN), null);
+  assert.deepEqual(pointerMessage({ x: 30, y: 10, inside: true }, RECT, { x: 131, y: 60 }, VIEW, TOKEN), ptr(31, 10, true));
+});
+
+test("pointerMessage: one inside:false on leaving, then silence outside", () => {
+  const inside = { x: 30, y: 10, inside: true };
+  assert.deepEqual(pointerMessage(inside, RECT, { x: 500, y: 60 }, VIEW, TOKEN), ptr(400, 10, false));
+  assert.equal(pointerMessage({ x: 400, y: 10, inside: false }, RECT, { x: 520, y: 60 }, VIEW, TOKEN), null);
+  assert.equal(pointerMessage(null, RECT, { x: 520, y: 60 }, VIEW, TOKEN), null);
+  // The right and bottom edges are outside, like a pixel grid.
+  assert.equal(pointerMessage(null, RECT, { x: 400, y: 60 }, VIEW, TOKEN), null);
+});
+
+test("pointerMessage: cursor gone or frame off-screen/hidden sends inside:false once", () => {
+  const inside = { x: 30, y: 10, inside: true };
+  assert.deepEqual(pointerMessage(inside, null, null, VIEW, TOKEN), ptr(30, 10, false));
+  assert.equal(pointerMessage(null, null, null, VIEW, TOKEN), null);
+  const below = { ...RECT, top: 900, bottom: 1020 };
+  assert.deepEqual(pointerMessage(inside, below, { x: 130, y: 950 }, VIEW, TOKEN), ptr(30, 10, false));
+  assert.equal(pointerMessage(null, below, { x: 130, y: 950 }, VIEW, TOKEN), null);
+  const hidden = { left: 0, top: 0, right: 0, bottom: 0, width: 0, height: 0 };
+  assert.equal(pointerMessage(null, hidden, { x: 0, y: 0 }, VIEW, TOKEN), null);
+});
+
+test("runtime: exposes ctx.onPointer and ctx.pointer (null until the first event)", () => {
+  const f = bootFrame({ js: "window.kinds = [typeof ctx.onPointer, ctx.pointer, typeof ctx.onPointer(function () {})];" });
+  assert.deepEqual(plain(f.window.kinds), ["function", null, "function"]);
+});
+
+test("runtime: pfx-pointer reaches onPointer handlers and ctx.pointer, without a reload", () => {
+  const f = bootFrame({ js: "window.calls = []; window.off = ctx.onPointer(function (p) { window.calls.push([p.x, p.y, p.inside]); });" });
+  f.send(ptr(12.5, 40, true));
+  f.send(ptr(400, 40, false));
+  assert.deepEqual(plain(f.window.calls), [[12.5, 40, true], [400, 40, false]]);
+  assert.deepEqual(plain(f.window.ctx.pointer), { x: 400, y: 40, inside: false });
+  f.window.off();
+  f.send(ptr(1, 2, true));
+  assert.equal(f.window.calls.length, 2);
+  assert.deepEqual(plain(f.window.ctx.pointer), { x: 1, y: 2, inside: true });
+  assert.deepEqual(f.types(), [MSG.READY]);
+
+  // A script pack with no handler: ctx.pointer updates, no reload asked.
+  const bare = bootFrame({ js: "ctx.root.textContent = 'x';" });
+  bare.send(ptr(5, 6, true));
+  assert.deepEqual(plain(bare.window.ctx.pointer), { x: 5, y: 6, inside: true });
+  assert.deepEqual(bare.types(), [MSG.READY]);
+});
+
+test("runtime: pfx-pointer with a wrong token, wrong source or bad coordinates is ignored", () => {
+  const f = bootFrame({ js: "window.n = 0; ctx.onPointer(function () { window.n++; });" });
+  f.send({ ...ptr(1, 1, true), token: "pfx-other" });
+  f.send(ptr(1, 1, true), { postMessage() {} });
+  f.send(ptr("nope", 1, true));
+  assert.equal(f.window.n, 0);
+  assert.equal(f.window.ctx.pointer, null);
 });

@@ -2,6 +2,7 @@ import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "re
 import {
   MSG, buildSrcDoc, diffFrameState, isFrameMessage, normalizeAvoid, readThemeVars, themeVarsToCss,
 } from "../lib/effectFrame.js";
+import { refreshFramePointer, registerFramePointer } from "../lib/framePointer.js";
 
 function readHostTheme() {
   const vars = readThemeVars(getComputedStyle(document.documentElement));
@@ -69,6 +70,21 @@ export default function CustomEffectFrame({ effect, seed, w, h, avoid, onError }
     sentRef.current = { ...next, rev: sent.rev };
   };
   const pushRef = useRef(push);
+  const pointerRef = useRef(null);
+
+  // Hover feed: the shared host listener posts pfx-pointer to this frame once
+  // it is ready (see framePointer.js).
+  useEffect(() => {
+    const entry = {
+      token,
+      frame: () => frameRef.current,
+      ready: () => Boolean(sentRef.current),
+      post: msg => frameRef.current?.contentWindow?.postMessage(msg, "*"),
+    };
+    pointerRef.current = entry;
+    const off = registerFramePointer(entry);
+    return () => { off(); pointerRef.current = null; };
+  }, [token]);
 
   useLayoutEffect(() => {
     bootRef.current = boot;
@@ -111,6 +127,9 @@ export default function CustomEffectFrame({ effect, seed, w, h, avoid, onError }
       if (data.type === MSG.READY) {
         sentRef.current = { ...current };
         pushRef.current();
+        // A fresh document knows nothing of the cursor yet.
+        if (pointerRef.current) pointerRef.current.last = null;
+        refreshFramePointer();
       } else if (data.type === MSG.RELOAD) {
         // The pack can't take this change live (no ctx.onResize / ctx.onTheme
         // handler): rebuild the frame from the latest values, like before.
@@ -135,6 +154,8 @@ export default function CustomEffectFrame({ effect, seed, w, h, avoid, onError }
       title=""
       aria-hidden="true"
       tabIndex={-1}
+      // Hover reaches the pack by message; the frame itself never takes events.
+      style={{ pointerEvents: "none" }}
       sandbox="allow-scripts"
       srcDoc={srcDoc}
     />

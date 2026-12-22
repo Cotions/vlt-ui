@@ -1,0 +1,38 @@
+/* Default custom properties, so the components render without any set-up.
+
+   :where() keeps the specificity at zero: a plain `:root { --bg: ... }` in the
+   host app wins, whatever order the stylesheets load in. applyTheme() sets the
+   accent group inline on <html> at runtime. */
+:where(:root) {
+  /* surfaces */
+  --bg: #0a0c11;
+  --surface: #14171f;
+  --surface-2: #191d28;
+  --border: #262b39;
+  --border-soft: #1d2230;
+  /* Edge of a field or a button: 3:1 against the surfaces it sits on. */
+  --edge: #646b89;
+  /* accent: the Phosphor theme. Keep in step with PHOSPHOR in lib/theme.js. */
+  --accent: #2f9e4f;
+  --accent-hover: #41c46a;
+  --accent-bright: #54d77c;
+  --accent-light: #16331f;
+  --accent-text: #a5f0bf;
+  --on-accent: #04130a;
+  --on-glow: #04130a;
+  --glow: #4ade80;
+  --accent-rgb: 47, 158, 79;
+  --glow-rgb: 74, 222, 128;
+  /* type */
+  --text: #e8ecf6;
+  --text-dim: #aab1c7;
+  --muted: #969db9;
+  --fs-xs: 12.5px;
+  --fs-sm: 13px;
+  --fs-md: 14px;
+  --mono: 'JetBrains Mono', 'Fira Code', ui-monospace, monospace;
+  --display: 'Bricolage Grotesque', system-ui, sans-serif;
+  --body: system-ui, -apple-system, sans-serif;
+  /* focus */
+  --ring: 0 0 0 1px rgba(var(--glow-rgb), 0.9), 0 0 22px -4px rgba(var(--glow-rgb), 0.4);
+}

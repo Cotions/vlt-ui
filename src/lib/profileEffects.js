@@ -1,6 +1,6 @@
 // Profile effect preferences and custom effects: decorative overlays on the
-// creator profile panel and full-app backgrounds. Synced with a configurable
-// backend transport, with localStorage as an instant local cache.
+// creator profile panel and full-app backgrounds. Kept in localStorage; an app
+// with a backend can pass a transport to configureProfileEffects to sync them.
 import { useSyncExternalStore } from "react";
 import { BUILTIN_BACKGROUNDS, BUILTIN_EFFECTS, DEFAULT_BACKGROUND } from "./effectBuiltins.js";
 
@@ -8,7 +8,7 @@ export const DEFAULT_EFFECT = "celestial";
 
 let storageKey = "vlt:profile-effects";
 let eventName = "vlt:profile-effects";
-let apiTransport = null;
+let apiTransport = null; // null: localStorage only
 
 const EMPTY = {
   enabled: true,
@@ -25,6 +25,7 @@ let synced = false;
 export function createHttpEffectsApi({ baseUrl = "/api/profile-effects", headers = {} } = {}) {
   const jsonHeaders = { "Content-Type": "application/json", ...headers };
   return {
+    agentPath: `${baseUrl}/agent`,
     async get() {
       const res = await fetch(baseUrl, { headers });
       return res.ok ? res.json() : null;
@@ -77,9 +78,10 @@ export function configureProfileEffects({ storageKey: nextKey, eventName: nextEv
   cache = null;
 }
 
-function getApi() {
-  if (!apiTransport) apiTransport = createHttpEffectsApi();
-  return apiTransport;
+// Path of the backend's discovery document for AI agents, or null when there is
+// no backend (the Studio then leaves out its "Copy agent URL" button).
+export function getAgentPath() {
+  return apiTransport?.agentPath || null;
 }
 
 function normalize(raw) {
@@ -114,8 +116,9 @@ function writeLocal(next) {
 }
 
 export async function refreshProfileEffects() {
+  if (!apiTransport) return read();
   try {
-    const data = await getApi().get();
+    const data = await apiTransport.get();
     if (data && typeof data === "object") writeLocal(data);
   } catch {
     /* backend offline: keep local cache */
@@ -158,8 +161,9 @@ export function getEffectById(id, prefs = read()) {
 }
 
 function pushPrefs(patch) {
+  if (!apiTransport) return;
   Promise.resolve()
-    .then(() => getApi().patch(patch))
+    .then(() => apiTransport.patch(patch))
     .then(d => { if (d?.state) writeLocal(d.state); })
     .catch(() => {});
 }
@@ -201,7 +205,7 @@ export async function saveCustomEffect(effect) {
   writeLocal({ ...cur, custom });
 
   try {
-    const data = await getApi().saveCustomEffect(optimistic);
+    const data = await apiTransport?.saveCustomEffect(optimistic);
     if (data?.state) writeLocal(data.state);
     if (data?.effect) return data.effect;
   } catch {
@@ -221,7 +225,7 @@ export async function deleteCustomEffect(id) {
   writeLocal({ ...cur, custom, artists, fallback });
 
   try {
-    const data = await getApi().deleteCustomEffect(id);
+    const data = await apiTransport?.deleteCustomEffect(id);
     if (data?.state) writeLocal(data.state);
   } catch {
     /* keep local deletion when offline */
@@ -271,7 +275,7 @@ export async function saveCustomBackground(bg, { activate = false } = {}) {
   writeLocal({ ...cur, custom_backgrounds, ...(activate ? { background: optimistic.id } : {}) });
 
   try {
-    const data = await getApi().saveCustomBackground(optimistic, { activate });
+    const data = await apiTransport?.saveCustomBackground(optimistic, { activate });
     if (data?.state) writeLocal(data.state);
     if (data?.background) return data.background;
   } catch {
@@ -287,7 +291,7 @@ export async function deleteCustomBackground(id) {
   writeLocal({ ...cur, custom_backgrounds, background });
 
   try {
-    const data = await getApi().deleteCustomBackground(id);
+    const data = await apiTransport?.deleteCustomBackground(id);
     if (data?.state) writeLocal(data.state);
   } catch {
     /* keep local deletion */

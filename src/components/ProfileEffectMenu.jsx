@@ -13,7 +13,7 @@ export default function ProfileEffectMenu({
   artist,
   prefs,
   entityLabel = "creator",
-  agentPath = "/api/profile-effects/agent",
+  agentPath,
   onOpenStudio,
   renderStudioAction,
   inlineStudio,

@@ -1,11 +1,12 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { createPortal } from "react-dom";
-import Icon from "./Icon";
-import CustomEffectFrame from "./CustomEffectFrame";
+import Icon from "./Icon.jsx";
+import CustomEffectFrame from "./CustomEffectFrame.jsx";
 import {
   AI_PROMPT_TEMPLATE, BG_AI_PROMPT_TEMPLATE,
   BG_STARTER_TEMPLATES, STARTER_TEMPLATES,
-} from "../lib/effectBuiltins";
+} from "../lib/effectBuiltins.js";
+import { getAgentPath } from "../lib/profileEffects.js";
 
 const PROFILE_VIEWPORTS = [
   { id: "wide",    label: "Wide",    width: 820, height: 168 },
@@ -133,7 +134,7 @@ function PreviewAppShell({ effect, width, height, replayKey, onError, label }) {
 
 /* CodePen / IDE-style studio for creating and tweaking custom profile effects
    or full-app backgrounds with live visualisation across viewport sizes. */
-export default function EffectStudio({ initial, onSave, onCancel, mode = "profile", agentPath = "/api/profile-effects/agent" }) {
+export default function EffectStudio({ initial, onSave, onCancel, mode = "profile", agentPath = getAgentPath() }) {
   const isBg = mode === "background";
   const viewports = isBg ? BG_VIEWPORTS : PROFILE_VIEWPORTS;
   const templates = isBg ? BG_STARTER_TEMPLATES : STARTER_TEMPLATES;
@@ -403,10 +404,12 @@ export default function EffectStudio({ initial, onSave, onCancel, mode = "profil
             ))}
             <div className="pfx-code-tabs-end">
               {tab !== "guide" && <span className="pfx-code-lines">{lineCount} {lineCount === 1 ? "line" : "lines"}</span>}
-              <button type="button" className="btn-ghost pfx-prompt-btn" onClick={copyAgentUrl} title="Copy the single discovery URL an AI agent can fetch to see all endpoints, runtime docs, and live previews">
-                <Icon name={copiedAgent ? "check" : "code"} size={13} />
-                {copiedAgent ? "URL copied" : "Copy agent URL"}
-              </button>
+              {agentPath && (
+                <button type="button" className="btn-ghost pfx-prompt-btn" onClick={copyAgentUrl} title="Copy the single discovery URL an AI agent can fetch to see all endpoints, runtime docs, and live previews">
+                  <Icon name={copiedAgent ? "check" : "code"} size={13} />
+                  {copiedAgent ? "URL copied" : "Copy agent URL"}
+                </button>
+              )}
               <button type="button" className="btn-ghost pfx-prompt-btn" onClick={copyPrompt} title="Copy a ready-to-use prompt for an AI to write HTML, CSS, and JS for this studio">
                 <Icon name={copiedPrompt ? "check" : "copy"} size={13} />
                 {copiedPrompt ? "Prompt copied" : "Copy AI prompt"}

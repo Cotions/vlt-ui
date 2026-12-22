@@ -1,11 +1,11 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import Icon from "./Icon";
-import CustomEffectFrame from "./CustomEffectFrame";
-import { themeColors } from "../lib/theme";
+import Icon from "./Icon.jsx";
+import CustomEffectFrame from "./CustomEffectFrame.jsx";
+import { themeColors } from "../lib/theme.js";
 import {
   isPresetThemeId, validateManifest, validatePack,
-} from "../lib/vltPack";
+} from "../lib/vltPack.js";
 
 const KIND_LABELS = {
   "profile-effect": "Profile effect",
@@ -167,7 +167,7 @@ export default function PackImportModal({
   existingIds,
   onInstall,
   onClose,
-  bankStorageKey = "fv:pack-bank-url",
+  bankStorageKey = "vlt:pack-bank-url",
 }) {
   const [rawJson, setRawJson] = useState("");
   const [pack, setPack] = useState(null);

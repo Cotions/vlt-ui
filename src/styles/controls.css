@@ -1,0 +1,131 @@
+/* Buttons, fields and dialog chrome used inside vlt-ui's own windows, for apps
+   that have no .btn-primary, .modal and so on of their own.
+
+   Every selector is wrapped in :where(), so it only reaches elements inside a
+   vlt-ui root and has zero specificity: an app's own rule for the same class
+   always wins, and nothing here restyles the rest of the page. */
+
+:where(.pfx-studio-overlay, .pack-overlay, .pfx-menu) {
+  font-family: var(--body);
+  font-size: 15px;
+  color: var(--text);
+}
+:where(.pfx-studio-overlay, .pack-overlay, .pfx-menu, .pfx-mock-app, .pfx-mock-banner),
+:where(.pfx-studio-overlay, .pack-overlay, .pfx-menu) :where(*, *::before, *::after) {
+  box-sizing: border-box;
+}
+:where(.pfx-studio-overlay, .pack-overlay, .pfx-menu) :where(*) { margin: 0; }
+:where(.pfx-studio-overlay, .pack-overlay, .pfx-menu) :where(.icon) { flex-shrink: 0; display: block; }
+
+/* fields */
+:where(.pfx-studio-overlay, .pack-overlay) :where(input[type="text"], input[type="url"], input[type="search"], textarea) {
+  background: var(--bg);
+  border: 1px solid var(--edge);
+  border-radius: 8px;
+  color: var(--text);
+  font-family: var(--body);
+  font-size: var(--fs-md);
+  outline: none;
+}
+:where(.pfx-studio-overlay, .pack-overlay) :where(input[type="text"], input[type="url"], input[type="search"], textarea, select):where(:focus-visible) {
+  box-shadow: var(--ring);
+}
+:where(.pfx-studio-overlay, .pack-overlay) :where(.sort-select) {
+  height: 34px;
+  background: var(--bg);
+  border: 1px solid var(--edge);
+  border-radius: 9px;
+  color: var(--text);
+  font-family: var(--body);
+  font-weight: 600;
+  outline: none;
+  cursor: pointer;
+}
+
+/* buttons */
+:where(.pfx-studio-overlay, .pack-overlay, .pfx-menu) :where(button) {
+  padding: 9px 16px;
+  border: none;
+  border-radius: 8px;
+  background: transparent;
+  color: inherit;
+  font-family: var(--body);
+  font-size: var(--fs-md);
+  font-weight: 700;
+  cursor: pointer;
+}
+:where(.pfx-studio-overlay, .pack-overlay, .pfx-menu) :where(button):where(:focus-visible) {
+  outline: none;
+  box-shadow: var(--ring);
+}
+:where(.pfx-studio-overlay, .pack-overlay, .pfx-menu) :where(button):where(:disabled) { opacity: 0.4; cursor: default; }
+:where(.pfx-studio-overlay, .pack-overlay) :where(.btn-primary, .btn-secondary) {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  border: 1px solid transparent;
+}
+:where(.pfx-studio-overlay, .pack-overlay) :where(.btn-primary) {
+  background: linear-gradient(180deg, var(--accent-hover), var(--accent)) border-box;
+  color: var(--on-accent);
+}
+:where(.pfx-studio-overlay, .pack-overlay) :where(.btn-primary):where(:hover:not(:disabled)) {
+  background: linear-gradient(180deg, var(--accent-bright), var(--accent-hover)) border-box;
+}
+:where(.pfx-studio-overlay, .pack-overlay) :where(.btn-secondary) {
+  background: var(--surface-2);
+  border-color: var(--edge);
+  color: var(--text);
+}
+:where(.pfx-studio-overlay, .pack-overlay) :where(.btn-secondary):where(:hover:not(:disabled)) { border-color: var(--muted); }
+:where(.pfx-studio-overlay, .pack-overlay) :where(.btn-ghost) {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 5px 10px;
+  color: var(--text-dim);
+  font-size: var(--fs-sm);
+}
+:where(.pfx-studio-overlay, .pack-overlay) :where(.btn-ghost, .icon-btn-sm):where(:hover:not(:disabled)) {
+  background: rgba(255, 255, 255, 0.05);
+  color: var(--text);
+}
+:where(.pack-overlay) :where(.icon-btn-sm) {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 26px;
+  height: 26px;
+  padding: 0;
+  color: var(--muted);
+}
+
+/* dialog */
+:where(.modal-overlay):where(.pack-overlay) {
+  position: fixed;
+  inset: 0;
+  z-index: 100;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  background: rgba(5, 7, 11, 0.72);
+  backdrop-filter: blur(6px);
+  -webkit-backdrop-filter: blur(6px);
+}
+:where(.modal):where(.pack-modal) {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  box-shadow: 0 30px 80px -30px rgba(0, 0, 0, 0.9);
+}
+:where(.pack-overlay) :where(.modal-title) { font-family: var(--display); font-size: 17px; font-weight: 800; }
+:where(.pack-overlay) :where(.modal-actions) { display: flex; gap: 8px; justify-content: flex-end; }
+:where(.pack-overlay) :where(.msg) { padding: 9px 12px; border-radius: 7px; font-size: var(--fs-sm); }
+:where(.pack-overlay) :where(.msg):where(.err) {
+  background: rgba(229, 72, 77, 0.12);
+  border: 1px solid rgba(229, 72, 77, 0.3);
+  color: #ffb3b5;
+}

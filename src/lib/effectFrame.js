@@ -1,3 +1,5 @@
+import { LUMA, isHex, tintTables } from "./theme.js";
+
 // Pure helpers for the sandboxed effect iframe (CustomEffectFrame): the srcdoc
 // builder, the in-frame runtime source and the host <-> frame message protocol.
 // No React and no DOM access here so it can be unit-tested with `node --test`.
@@ -6,6 +8,7 @@
 // `event.source`):
 //   host -> frame  { type: "pfx-size",  token, w, h, avoid }
 //   host -> frame  { type: "pfx-theme", token, css, vars }
+//   host -> frame  { type: "pfx-tint",  token, markup }  "" for the pack's own colours, see tintMarkup
 //   host -> frame  { type: "pfx-pointer", token, x, y, inside }  hover only, see pointerMessage
 //   frame -> host  { type: "pfx-ready",  token, rev }          after the pack JS ran
 //   frame -> host  { type: "pfx-reload", token, rev, reason }  pack can't take the change live
@@ -14,6 +17,7 @@
 export const MSG = Object.freeze({
   SIZE: "pfx-size",
   THEME: "pfx-theme",
+  TINT: "pfx-tint",
   POINTER: "pfx-pointer",
   READY: "pfx-ready",
   RELOAD: "pfx-reload",
@@ -64,7 +68,7 @@ export function packHasScript(effect) {
 }
 
 // What the running frame should be told, given what it already has (`sent`) and
-// the host's current values (`next`). Both are { w, h, avoid, themeCss, themeVars }.
+// the host's current values (`next`). Both are { w, h, avoid, themeCss, themeVars, tint }.
 export function diffFrameState(sent, next, token) {
   const out = [];
   if (!sent || !next) return out;
@@ -74,7 +78,26 @@ export function diffFrameState(sent, next, token) {
   if (sent.themeCss !== next.themeCss) {
     out.push({ type: MSG.THEME, token, css: next.themeCss, vars: { ...(next.themeVars || {}) } });
   }
+  if ((sent.tint || "") !== (next.tint || "")) {
+    out.push({ type: MSG.TINT, token, markup: next.tint || "" });
+  }
   return out;
+}
+
+const LUMA_ROW = `${LUMA.join(" ")} 0 0`;
+
+// Repaints a whole effect in shades of one colour, whatever colours it is drawn
+// in: brightness in, that colour out. It has to live inside the frame, because
+// browsers do not run the page's own SVG filters over a sandboxed iframe. Its id
+// carries the colour, so a new colour is always a new filter.
+export function tintMarkup(color) {
+  if (!isHex(color)) return "";
+  const id = `pfx-tint-${color.slice(1).toLowerCase()}`;
+  const [r, g, b] = tintTables(color).map(t => t.join(" "));
+  return `<svg width="0" height="0" aria-hidden="true"><filter id="${id}" x="0" y="0" width="100%" height="100%" color-interpolation-filters="sRGB">`
+    + `<feColorMatrix type="matrix" values="${LUMA_ROW} ${LUMA_ROW} ${LUMA_ROW} 0 0 0 1 0"/>`
+    + `<feComponentTransfer><feFuncR type="table" tableValues="${r}"/><feFuncG type="table" tableValues="${g}"/><feFuncB type="table" tableValues="${b}"/></feComponentTransfer>`
+    + `</filter></svg><style>html { filter: url(#${id}) !important; }</style>`;
 }
 
 // The pfx-pointer message to send one frame for the cursor's latest position,
@@ -215,6 +238,10 @@ export const FRAME_RUNTIME = String.raw`(function () {
       if (el) el.textContent = ":root { " + String(d.css || "") + " }";
       if (themeHandlers.length) emit(themeHandlers, { vars: d.vars || {} });
       else if (INIT.script) askReload("theme");
+    } else if (d.type === "pfx-tint") {
+      // Painted over the pack's output, so the pack needs no handler or reload.
+      var tint = document.getElementById("pfx-tint");
+      if (tint) tint.innerHTML = String(d.markup || "");
     } else if (d.type === "pfx-pointer") {
       var px = Number(d.x), py = Number(d.y);
       if (!isFinite(px) || !isFinite(py)) return;
@@ -256,7 +283,7 @@ export const FRAME_RUNTIME = String.raw`(function () {
 // The pack script runs in its own function scope (so it may `return` early and
 // declare names like `onResize` freely) and in its own <script> element (so a
 // syntax error in it is reported instead of killing the runtime).
-export function buildSrcDoc({ html, css, js, w, h, avoid, seed, themeCss, token, rev = 0 }) {
+export function buildSrcDoc({ html, css, js, w, h, avoid, seed, themeCss, tint, token, rev = 0 }) {
   const safeCss = escapeCloseTag(css, "style");
   const safeJs = escapeCloseTag(js, "script");
   const init = {
@@ -299,6 +326,7 @@ ${safeJs}
 </head>
 <body>
 <div id="root">${html || ""}</div>
+<div id="pfx-tint" style="position:absolute;width:0;height:0;overflow:hidden">${tint || ""}</div>
 <script type="application/json" id="pfx-init">${initJson}</script>
 <script>
 ${FRAME_RUNTIME}

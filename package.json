@@ -1,6 +1,6 @@
 {
   "name": "vlt-ui",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "type": "module",
   "description": "Shared UI components, live effects runtime, colour themes, and vlt-pack/v1 style pack engine for Vlt apps (FeedVlt, VidVlt).",
   "license": "MIT",
@@ -12,6 +12,7 @@
     ".": "./src/index.js",
     "./theme": "./src/lib/theme.js",
     "./pack": "./src/lib/vltPack.js",
+    "./pack/install": "./src/lib/packInstall.js",
     "./rating": "./src/lib/rating.js",
     "./effects": "./src/lib/profileEffects.js",
     "./effects/builtins": "./src/lib/effectBuiltins.js",

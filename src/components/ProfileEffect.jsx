@@ -1,17 +1,35 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { getEffectById, useEffectPrefs } from "../lib/profileEffects.js";
+import { creatorColorVars } from "../lib/theme.js";
 import CustomEffectFrame from "./CustomEffectFrame.jsx";
+
+// The value once it has stopped changing: some effects restart when their
+// colours change, so they should not follow every step of a colour picker.
+function useSettled(value, ms) {
+  const [settled, setSettled] = useState(value);
+  useEffect(() => {
+    if (settled === value) return undefined;
+    const t = setTimeout(() => setSettled(value), ms);
+    return () => clearTimeout(t);
+  }, [settled, value, ms]);
+  return settled;
+}
 
 // Decorative overlay on the creator profile banner. Measures the host panel
 // and the avatar/identity region (safe zone) and passes them to the effect.
+// `color` is the creator's own { color, whole } (resolveCreatorColor), or null
+// to follow the app theme.
 export default function ProfileEffect({
   effect,
   seed,
+  color = null,
   avoidSelector = ".person-banner-pic, .person-banner-id, .creator-profile-id",
 }) {
   const prefs = useEffectPrefs();
   const ref = useRef(null);
   const [size, setSize] = useState(null);
+  const accent = useSettled(color && !color.whole ? color.color : null, 150);
+  const themeVars = useMemo(() => creatorColorVars(accent), [accent]);
 
   useEffect(() => {
     const el = ref.current;
@@ -69,6 +87,8 @@ export default function ProfileEffect({
           w={size.w}
           h={size.h}
           avoid={size.avoid}
+          themeVars={themeVars}
+          tint={color?.whole ? color.color : null}
         />
       )}
     </div>

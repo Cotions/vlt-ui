@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import vm from "node:vm";
 import {
   FRAME_RUNTIME, MSG, THEME_VARS, buildSrcDoc, diffFrameState, isFrameMessage,
-  packHasScript, pointerMessage, readThemeVars, sameAvoid, themeVarsToCss,
+  packHasScript, pointerMessage, readThemeVars, sameAvoid, themeVarsToCss, tintMarkup,
 } from "../src/lib/effectFrame.js";
 import { PHOSPHOR } from "../src/lib/theme.js";
 
@@ -50,6 +50,22 @@ test("diffFrameState only emits what changed", () => {
     { type: MSG.THEME, token: TOKEN, css: "--glow: #000;", vars: { "--glow": "#000" } },
   ]);
   assert.equal(diffFrameState(base, { ...base, h: 60, themeCss: "" }, TOKEN).length, 2);
+});
+
+test("tintMarkup makes one filter per colour and refuses anything else", () => {
+  const markup = tintMarkup("#FF3366");
+  assert.match(markup, /<filter id="pfx-tint-ff3366"/);
+  assert.match(markup, /html \{ filter: url\(#pfx-tint-ff3366\) !important; \}/);
+  assert.notEqual(markup, tintMarkup("#33ff66"));
+  for (const bad of [null, "", "red", '#ff3366"><script>']) assert.equal(tintMarkup(bad), "");
+});
+
+test("diffFrameState sends a tint change on its own, and its removal", () => {
+  const base = { w: 100, h: 50, avoid: null, themeCss: "", themeVars: {} };
+  const tint = tintMarkup("#ff3366");
+  assert.deepEqual(diffFrameState(base, { ...base, tint: "" }, TOKEN), []);
+  assert.deepEqual(diffFrameState(base, { ...base, tint }, TOKEN), [{ type: MSG.TINT, token: TOKEN, markup: tint }]);
+  assert.deepEqual(diffFrameState({ ...base, tint }, base, TOKEN), [{ type: MSG.TINT, token: TOKEN, markup: "" }]);
 });
 
 test("isFrameMessage checks the token", () => {
@@ -99,6 +115,7 @@ function bootFrame(pack, { w = 300, h = 120, avoid = null, rev = 0, styled = tru
   const els = {
     "pfx-init": { textContent: initJson },
     "pfx-theme": { textContent: ":root { --glow: #fff; }" },
+    "pfx-tint": { innerHTML: "" },
     root: { textContent: "" },
   };
   const page = { styled };
@@ -183,6 +200,15 @@ test("runtime: theme swaps vars in place; onTheme packs and CSS-only packs don't
   js.send({ type: MSG.THEME, token: TOKEN, css: "--glow: #abcdef;", vars: { "--glow": "#abcdef" } });
   assert.equal(js.window.glow, "#abcdef");
   assert.deepEqual(js.types(), [MSG.READY]);
+});
+
+test("runtime: a tint is painted over any pack without a reload, and taken off again", () => {
+  const f = bootFrame({ js: "ctx.root.textContent = 'x';" });
+  f.send({ type: MSG.TINT, token: TOKEN, markup: "<svg></svg>" });
+  assert.equal(f.els["pfx-tint"].innerHTML, "<svg></svg>");
+  f.send({ type: MSG.TINT, token: TOKEN, markup: "" });
+  assert.equal(f.els["pfx-tint"].innerHTML, "");
+  assert.deepEqual(f.types(), [MSG.READY]);
 });
 
 test("runtime: ignores messages with a wrong token, wrong source or bad size", () => {

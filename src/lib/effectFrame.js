@@ -161,6 +161,25 @@ export const FRAME_RUNTIME = String.raw`(function () {
     post({ type: "pfx-reload", rev: INIT.rev, reason: reason });
   }
 
+  function prefersReducedMotion() {
+    return !!(window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches);
+  }
+  // Firefox starts a frame added while its tab is coming back into view before
+  // the frame has any styles: every computed value reads as "". A pack started
+  // then would find no theme colours and keep its own fallback ones.
+  function styled() {
+    var cs = window.getComputedStyle(document.documentElement);
+    return !!(cs && cs.getPropertyValue("display"));
+  }
+  function whenStyled(fn) {
+    var tries = 0;
+    (function check() {
+      // Give up after about 2s: a frame that is never shown never gets styles.
+      if (styled() || tries++ >= 500) fn();
+      else setTimeout(check, 4);
+    })();
+  }
+
   var ctx = {
     root: document.getElementById("root"),
     w: INIT.w,
@@ -169,7 +188,7 @@ export const FRAME_RUNTIME = String.raw`(function () {
     seed: INIT.seed,
     rng: rng,
     starPath: starPath,
-    reducedMotion: !!(window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches),
+    reducedMotion: prefersReducedMotion(),
     onCleanup: function (fn) { if (typeof fn === "function") cleanups.push(fn); },
     onResize: register(resizeHandlers),
     onTheme: register(themeHandlers),
@@ -211,14 +230,27 @@ export const FRAME_RUNTIME = String.raw`(function () {
     }
   });
 
+  // After a GPU reset the browser hands canvases back empty, and packs draw most
+  // of their picture only once: start over.
+  document.addEventListener("contextrestored", function () { askReload("context"); }, true);
+
+  var loaded = document.readyState !== "loading";
+  var ran = true; // false while a pack script waits to start
+  function ready() { if (loaded && ran) post({ type: "pfx-ready", rev: INIT.rev }); }
+
   window.__pfxRun = function (fn) {
     window.__pfxRun = null;
-    try { fn.call(window, ctx, rng, starPath); } catch (err) { reportError(err); }
+    ran = false;
+    whenStyled(function () {
+      ctx.reducedMotion = prefersReducedMotion();
+      try { fn.call(window, ctx, rng, starPath); } catch (err) { reportError(err); }
+      ran = true;
+      ready();
+    });
   };
 
-  function ready() { post({ type: "pfx-ready", rev: INIT.rev }); }
-  if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", ready);
-  else ready();
+  if (loaded) ready();
+  else document.addEventListener("DOMContentLoaded", function () { loaded = true; ready(); });
 })();`;
 
 // The pack script runs in its own function scope (so it may `return` early and

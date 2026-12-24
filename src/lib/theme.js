@@ -181,7 +181,19 @@ export function getActiveTheme() {
 
 export const getActiveId = () => getActiveTheme().id;
 
+// The theme is saved per browser, so a tab left open has to pick up a change
+// made in another one. Storage events only reach the other tabs.
+let watching = false;
+function watchOtherTabs() {
+  if (watching || typeof window === "undefined") return;
+  watching = true;
+  window.addEventListener("storage", e => {
+    if (e.key === null || e.key === activeKey || e.key === customKey) applyTheme(getActiveTheme());
+  });
+}
+
 export function applyTheme(theme) {
+  watchOtherTabs();
   const style = document.documentElement.style;
   if (theme.id === DEFAULT_THEME_ID) {
     VARS.forEach(v => style.removeProperty(v));

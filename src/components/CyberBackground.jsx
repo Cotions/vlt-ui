@@ -29,6 +29,10 @@ function sheet() {
   const cell = Math.round(SPRITE * ss);
   const stride = cell + PAD * 2;
   const canvas = document.createElement("canvas");
+  // A GPU reset empties the sheet, glyphs already marked as drawn included.
+  const drop = () => { if (atlas?.canvas === canvas) atlas = null; };
+  canvas.addEventListener("contextlost", drop);
+  canvas.addEventListener("contextrestored", drop);
   canvas.width = stride * GLYPHS.length;
   canvas.height = stride * (COLOURS.length + 1);
   const g = canvas.getContext("2d");
@@ -241,10 +245,15 @@ function NativeCyberRain({ occludeSelector = null, minFrameMs = 9.5 }) {
 
     function onResize() { resize(); measure(performance.now() / 1000); }
 
+    // After a GPU reset the canvas comes back empty and unscaled.
+    function onRestored() { atlas = null; onResize(); }
+
+    canvas.addEventListener("contextrestored", onRestored);
     window.addEventListener("resize", onResize);
     document.addEventListener("visibilitychange", onVisibility);
     document.addEventListener("fullscreenchange", onVisibility);
     return () => {
+      canvas.removeEventListener("contextrestored", onRestored);
       window.removeEventListener("pointermove", onMove);
       window.removeEventListener("resize", onResize);
       document.removeEventListener("visibilitychange", onVisibility);

@@ -87,7 +87,7 @@ test("buildSrcDoc omits the pack script element for CSS-only packs", () => {
 
 // --- In-frame runtime, run against a tiny fake DOM --------------------------
 
-function bootFrame(pack, { w = 300, h = 120, avoid = null, rev = 0 } = {}) {
+function bootFrame(pack, { w = 300, h = 120, avoid = null, rev = 0, styled = true } = {}) {
   const doc = buildSrcDoc({ ...pack, w, h, avoid, seed: "Nova", themeCss: "--glow: #fff;", token: TOKEN, rev });
   const initJson = doc.match(/<script type="application\/json" id="pfx-init">(.*?)<\/script>/)[1];
   const userScript = (doc.match(/<script>\n(window\.__pfxRun[\s\S]*?)<\/script>/) || [])[1];
@@ -101,9 +101,13 @@ function bootFrame(pack, { w = 300, h = 120, avoid = null, rev = 0 } = {}) {
     "pfx-theme": { textContent: ":root { --glow: #fff; }" },
     root: { textContent: "" },
   };
+  const page = { styled };
+  const timers = [];
   const window = {
     parent,
     matchMedia: () => ({ matches: false }),
+    // Before a frame has styles, Firefox reads every computed value as "".
+    getComputedStyle: () => ({ getPropertyValue: () => (page.styled ? "block" : "") }),
     addEventListener: (type, fn) => { (listeners[type] ||= []).push(fn); },
   };
   const document = {
@@ -111,7 +115,7 @@ function bootFrame(pack, { w = 300, h = 120, avoid = null, rev = 0 } = {}) {
     getElementById: id => els[id] || null,
     addEventListener: (type, fn) => { (docListeners[type] ||= []).push(fn); },
   };
-  const context = vm.createContext({ window, document });
+  const context = vm.createContext({ window, document, setTimeout: fn => timers.push(fn) });
   const fire = (type, event) => (listeners[type] || []).forEach(fn => fn(event));
   // Mirror the browser: a SyntaxError in one <script> doesn't stop the others.
   const run = src => {
@@ -127,6 +131,9 @@ function bootFrame(pack, { w = 300, h = 120, avoid = null, rev = 0 } = {}) {
     window,
     els,
     send: (data, source = parent) => fire("message", { source, data }),
+    page,
+    tick: () => timers.splice(0).forEach(fn => fn()),
+    fireDocument: type => (docListeners[type] || []).forEach(fn => fn({})),
     unload: () => fire("beforeunload", {}),
     types: () => posted.map(m => m.type),
   };
@@ -265,4 +272,30 @@ test("runtime: pfx-pointer with a wrong token, wrong source or bad coordinates i
   f.send(ptr("nope", 1, true));
   assert.equal(f.window.n, 0);
   assert.equal(f.window.ctx.pointer, null);
+});
+
+test("runtime: a frame without styles yet holds the pack, and pfx-ready, until it has them", () => {
+  const f = bootFrame({ js: "window.runs = (window.runs || 0) + 1;" }, { styled: false });
+  f.tick();
+  assert.equal(f.window.runs, undefined);
+  assert.deepEqual(f.types(), []);
+  f.page.styled = true;
+  f.tick();
+  f.tick();
+  assert.equal(f.window.runs, 1);
+  assert.deepEqual(f.types(), ["pfx-ready"]);
+});
+
+test("runtime: a frame that never gets styles still runs its pack in the end", () => {
+  const f = bootFrame({ js: "window.ran = true;" }, { styled: false });
+  for (let i = 0; i < 600; i++) f.tick();
+  assert.equal(f.window.ran, true);
+  assert.deepEqual(f.types(), ["pfx-ready"]);
+});
+
+test("runtime: a canvas emptied by a GPU reset asks for one reload", () => {
+  const f = bootFrame({ js: "ctx.onResize(function () {});" });
+  f.fireDocument("contextrestored");
+  f.fireDocument("contextrestored");
+  assert.deepEqual(f.types(), ["pfx-ready", "pfx-reload"]);
 });

@@ -2,7 +2,14 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import Icon from "./Icon.jsx";
 import CustomEffectFrame from "./CustomEffectFrame.jsx";
+import PackCardPreview from "./PackCardPreview.jsx";
+import PackUsePanel from "./PackUsePanel.jsx";
+import { installPack } from "../lib/packInstall.js";
+import {
+  bankLabel, getLastBankUrl, getSavedBanks, removeBank, saveBank, setLastBankUrl,
+} from "../lib/savedBanks.js";
 import { themeColors } from "../lib/theme.js";
+import { useElementWidth } from "../lib/useElementWidth.js";
 import {
   isPresetThemeId, validateManifest, validatePack,
 } from "../lib/vltPack.js";
@@ -46,24 +53,6 @@ function ThemeSwatchPreview({ theme }) {
   );
 }
 
-// Width of an element, tracked with ResizeObserver so live effect frames are
-// sized to the box they sit in rather than a fixed guess.
-function useElementWidth() {
-  const ref = useRef(null);
-  const [width, setWidth] = useState(0);
-  useLayoutEffect(() => {
-    const el = ref.current;
-    if (!el) return undefined;
-    const measure = () => setWidth(Math.round(el.clientWidth));
-    measure();
-    if (typeof ResizeObserver === "undefined") return undefined;
-    const ro = new ResizeObserver(measure);
-    ro.observe(el);
-    return () => ro.disconnect();
-  }, []);
-  return [ref, width];
-}
-
 const BANNER_H = 148;
 const BANNER_AVOID = { x1: 0, x2: 260, y1: 0, y2: 112 };
 
@@ -71,13 +60,13 @@ function backgroundHeight(w) {
   return Math.round(Math.min(380, Math.max(170, w * 0.42)));
 }
 
-function EffectPreviewBox({ effect, kind, onError }) {
+function EffectPreviewBox({ effect, kind, onError, themeVars }) {
   const [ref, w] = useElementWidth();
 
   if (kind === "background") {
     const h = backgroundHeight(w);
     return (
-      <div ref={ref} className="pfx-mock-app pack-preview-box" style={{ width: "100%", height: h }}>
+      <div ref={ref} className="pfx-mock-app pack-preview-box" style={{ width: "100%", height: h, ...themeVars }}>
         <div className="pfx">
           <CustomEffectFrame
             effect={effect}
@@ -86,6 +75,7 @@ function EffectPreviewBox({ effect, kind, onError }) {
             h={h}
             avoid={null}
             onError={onError}
+            themeVars={themeVars}
           />
         </div>
         <div className="pfx-mock-app-head" aria-hidden="true">
@@ -110,7 +100,7 @@ function EffectPreviewBox({ effect, kind, onError }) {
   }
 
   return (
-    <div ref={ref} className="pfx-mock-banner pack-preview-box" style={{ width: "100%", height: BANNER_H }}>
+    <div ref={ref} className="pfx-mock-banner pack-preview-box" style={{ width: "100%", height: BANNER_H, ...themeVars }}>
       <div className="pfx">
         <CustomEffectFrame
           effect={effect}
@@ -119,6 +109,7 @@ function EffectPreviewBox({ effect, kind, onError }) {
           h={BANNER_H}
           avoid={BANNER_AVOID}
           onError={onError}
+          themeVars={themeVars}
         />
       </div>
       <div className="pfx-mock-glass">
@@ -163,10 +154,28 @@ function hasPresetThemeCollision(pack) {
   return false;
 }
 
+const HOVER_DELAY = 350;
+
+function bundleTheme(pack) {
+  return pack?.kind === "bundle" ? pack.payload.theme : null;
+}
+
+/* Import a pack from a file, or browse Style Banks. Installing only adds the
+   pack to the user's own styles; the panel shown afterwards offers what to use
+   it for.
+   - existingIds: { themes, backgrounds, effects }, Sets of the ids already installed
+   - onInstall(pack, { collisionMode }): replaces the default installPack; must
+     resolve to the same { theme?, background?, profileEffect? }
+   - onChange(): themes were added, or the app theme was switched
+   - loadCreators(): resolves to [{ key, name }] for "Use on a creator"; keep
+     its identity stable. Left out, that choice is not offered. */
 export default function PackImportModal({
   existingIds,
-  onInstall,
+  onInstall = installPack,
+  onChange,
   onClose,
+  loadCreators,
+  entityLabel = "creator",
   bankStorageKey = "vlt:pack-bank-url",
 }) {
   const [rawJson, setRawJson] = useState("");
@@ -175,29 +184,37 @@ export default function PackImportModal({
   const [packEntryId, setPackEntryId] = useState(null);
   const [error, setError] = useState(null);
   const [previewErr, setPreviewErr] = useState(null);
-  const [collisionMode, setCollisionMode] = useState("copy");
-  const [activate, setActivate] = useState(true);
+  const [collisionMode, setCollisionMode] = useState("overwrite");
+  const [installed, setInstalled] = useState(null); // what the open pack was saved as
+  const [updated, setUpdated] = useState(false); // it replaced one already there
+  const [ownColors, setOwnColors] = useState(true); // preview a bundle in its own theme
   const [installing, setInstalling] = useState(false);
   const [dragOver, setDragOver] = useState(false);
 
-  const [bankUrl, setBankUrl] = useState(() => {
-    try { return localStorage.getItem(bankStorageKey) || ""; } catch { return ""; }
-  });
+  const [banks, setBanks] = useState(() => getSavedBanks(bankStorageKey));
+  const [currentUrl, setCurrentUrl] = useState(() => getLastBankUrl(bankStorageKey) || banks[0]?.url || "");
+  const [newUrl, setNewUrl] = useState("");
+  const [addingBank, setAddingBank] = useState(false);
   // Open straight onto the bank when one has been loaded before.
-  const [tab, setTab] = useState(() => (bankUrl ? "bank" : "file"));
-  const [bankLoading, setBankLoading] = useState(() => Boolean(bankUrl.trim()));
+  const [tab, setTab] = useState(() => (currentUrl ? "bank" : "file"));
+  const [bankLoading, setBankLoading] = useState(() => Boolean(currentUrl));
   const [bankManifest, setBankManifest] = useState(null);
   const [bankFilter, setBankFilter] = useState("all");
   const [bankSearch, setBankSearch] = useState("");
   const [loadingEntryId, setLoadingEntryId] = useState(null);
+  // The one card playing live, { id, pack }: many at once would be too heavy.
+  const [playing, setPlaying] = useState(null);
 
   const fileInputRef = useRef(null);
   const scrollRef = useRef(null);
   const browseScrollRef = useRef(0);
   const packCacheRef = useRef(new Map());
   const openSeqRef = useRef(0);
+  const bankSeqRef = useRef(0);
+  const hoverRef = useRef({ id: null, timer: 0 });
 
   const collisions = useMemo(() => findCollisions(pack, existingIds), [pack, existingIds]);
+  const updating = collisions.length > 0 && collisionMode === "overwrite";
   const presetThemeHit = useMemo(() => hasPresetThemeCollision(pack), [pack]);
 
   const filteredBankPacks = useMemo(() => {
@@ -221,25 +238,37 @@ export default function PackImportModal({
     ? filteredBankPacks[entryIndex + 1]
     : null;
 
+  const theme = bundleTheme(pack);
+  const previewVars = useMemo(() => (theme && ownColors ? themeColors(theme) : null), [theme, ownColors]);
+  const playingVars = useMemo(() => {
+    const t = bundleTheme(playing?.pack);
+    return t ? themeColors(t) : null;
+  }, [playing]);
+
   function closeDetail() {
     openSeqRef.current += 1;
     setPack(null);
+    setInstalled(null);
     setPreviewErr(null);
     setError(null);
   }
 
   // Escape steps back out of a pack's detail view before it closes the window.
+  // Caught first and kept here, so a settings window this one was opened from
+  // does not close along with it.
   useEffect(() => {
     const onKey = e => {
       if (e.key !== "Escape") return;
+      e.stopImmediatePropagation();
       if (!pack) { onClose(); return; }
       openSeqRef.current += 1;
       setPack(null);
+      setInstalled(null);
       setPreviewErr(null);
       setError(null);
     };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
+    window.addEventListener("keydown", onKey, true);
+    return () => window.removeEventListener("keydown", onKey, true);
   }, [pack, onClose]);
 
   // The browse list stays mounted (just hidden) while a pack is open, so its
@@ -266,6 +295,9 @@ export default function PackImportModal({
 
   function showPack(next, entryId) {
     if (!pack && scrollRef.current) browseScrollRef.current = scrollRef.current.scrollTop;
+    stopPlaying();
+    setInstalled(null);
+    setCollisionMode("overwrite");
     setPack(next);
     setPackEntryId(entryId);
   }
@@ -301,76 +333,143 @@ export default function PackImportModal({
   }
 
   // State updates only after the first await, so this is safe to start from
-  // the mount effect below.
+  // the mount effect below. Resolves to true when the bank loaded.
   async function fetchManifest(url) {
+    const seq = ++bankSeqRef.current;
+    let manifest = null;
+    let problem = null;
     try {
       const res = await fetch(url);
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
-      const data = await res.json();
-      const validated = validateManifest(data, url);
-      if (!validated.ok) {
-        setError(validated.error);
-        setBankManifest(null);
-      } else {
-        packCacheRef.current.clear();
-        setBankManifest(validated.manifest);
-        try { localStorage.setItem(bankStorageKey, url); } catch { /* ignore */ }
-      }
+      const validated = validateManifest(await res.json(), url);
+      if (validated.ok) manifest = validated.manifest;
+      else problem = validated.error;
     } catch (err) {
-      setError(`Could not load bank manifest: ${err.message}`);
-      setBankManifest(null);
-    } finally {
-      setBankLoading(false);
+      problem = `Could not load bank manifest: ${err.message}`;
     }
+    if (seq !== bankSeqRef.current) return false; // another bank was picked meanwhile
+    setBankLoading(false);
+    if (!manifest) {
+      // A bank already on screen stays: a bad address or a dropped connection
+      // should not empty the page.
+      setError(problem);
+      return false;
+    }
+    setBankManifest(manifest);
+    packCacheRef.current.clear();
+    setCurrentUrl(url);
+    setLastBankUrl(bankStorageKey, url);
+    setBanks(saveBank(bankStorageKey, { url, name: manifest.name }));
+    return true;
   }
 
-  function loadBank(e) {
-    if (e) e.preventDefault();
-    const url = bankUrl.trim();
+  // Show another bank (or the same one again), from the top.
+  function loadBank(url) {
+    stopPlaying();
+    openSeqRef.current += 1;
+    browseScrollRef.current = 0;
+    setPackEntryId(null);
+    setError(null);
+    setBankLoading(true);
+    return fetchManifest(url);
+  }
+
+  async function addBank(e) {
+    e.preventDefault();
+    const url = newUrl.trim();
     if (!url) {
       setError("Enter a Style Bank manifest.json URL.");
       return;
     }
+    if (await loadBank(url)) {
+      clearFilters();
+      setNewUrl("");
+      setAddingBank(false);
+    }
+  }
+
+  // Another bank starts unfiltered: what was searched for in the last one would
+  // often leave it looking empty.
+  function clearFilters() {
+    setBankFilter("all");
+    setBankSearch("");
+  }
+
+  function switchBank(url) {
+    if (url === currentUrl && bankManifest) return;
+    clearFilters();
+    setCurrentUrl(url);
+    setBankManifest(null);
+    loadBank(url);
+  }
+
+  function forgetBank(url) {
+    const rest = removeBank(bankStorageKey, url);
+    setBanks(rest);
+    if (url !== currentUrl) return;
+    if (rest.length) {
+      switchBank(rest[0].url);
+      return;
+    }
+    bankSeqRef.current += 1;
+    stopPlaying();
+    setLastBankUrl(bankStorageKey, "");
+    setCurrentUrl("");
+    setBankManifest(null);
+    setBankLoading(false);
     setError(null);
-    setBankLoading(true);
-    fetchManifest(url);
   }
 
   // Reload the remembered bank on open so the grid is ready without a click.
   useEffect(() => {
-    const url = bankUrl.trim();
     // fetchManifest only sets state after awaiting the network.
     // eslint-disable-next-line react-hooks/set-state-in-effect
-    if (url) fetchManifest(url);
+    if (currentUrl) fetchManifest(currentUrl);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+
+  // The entry's pack, downloaded once per bank visit. Throws when it can't be had.
+  async function fetchEntryPack(entry) {
+    const cached = entry.pack || packCacheRef.current.get(entry.id);
+    if (cached) return cached;
+    if (!entry.url) throw new Error("the bank gives no download address");
+    const bankSeq = bankSeqRef.current;
+    const res = await fetch(entry.url);
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    const validated = validatePack(await res.json());
+    if (!validated.ok) throw new Error(validated.error);
+    if (bankSeq === bankSeqRef.current) packCacheRef.current.set(entry.id, validated.pack);
+    return validated.pack;
+  }
+
+  function stopPlaying() {
+    clearTimeout(hoverRef.current.timer);
+    hoverRef.current = { id: null, timer: 0 };
+    setPlaying(null);
+  }
+  useEffect(() => () => clearTimeout(hoverRef.current.timer), []);
+
+  // Resting on a card plays that style live in it.
+  function startPlaying(entry) {
+    if (entry.kind === "theme" || hoverRef.current.id === entry.id) return;
+    stopPlaying();
+    const timer = setTimeout(async () => {
+      try {
+        const next = await fetchEntryPack(entry);
+        if (hoverRef.current.id === entry.id) setPlaying({ id: entry.id, pack: next });
+      } catch { /* opening the card reports it */ }
+    }, HOVER_DELAY);
+    hoverRef.current = { id: entry.id, timer };
+  }
 
   async function openBankEntry(entry) {
     setError(null);
     setPreviewErr(null);
     const seq = ++openSeqRef.current;
-    const cached = entry.pack || packCacheRef.current.get(entry.id);
-    if (cached) {
-      showPack(cached, entry.id);
-      return;
-    }
-    if (!entry.url) {
-      setError("Bank entry has no downloadable URL.");
-      return;
-    }
     setLoadingEntryId(entry.id);
     try {
-      const res = await fetch(entry.url);
-      if (!res.ok) throw new Error(`HTTP ${res.status}`);
-      const data = await res.json();
-      const validated = validatePack(data);
-      if (seq !== openSeqRef.current) return;
-      if (!validated.ok) {
-        setError(validated.error);
-      } else {
-        packCacheRef.current.set(entry.id, validated.pack);
-        showPack(validated.pack, entry.id);
-      }
+      const next = await fetchEntryPack(entry);
+      if (seq === openSeqRef.current) showPack(next, entry.id);
     } catch (err) {
       if (seq === openSeqRef.current) setError(`Could not download "${entry.name}": ${err.message}`);
     } finally {
@@ -382,9 +481,14 @@ export default function PackImportModal({
     if (!pack || installing) return;
     setInstalling(true);
     setError(null);
+    const seq = openSeqRef.current;
     try {
-      await onInstall(pack, { collisionMode, activate });
-      onClose();
+      const saved = await onInstall(pack, { collisionMode });
+      onChange?.();
+      if (seq === openSeqRef.current) {
+        setInstalled(saved);
+        setUpdated(updating);
+      }
     } catch (err) {
       setError(err?.message || "Failed to install pack.");
     } finally {
@@ -476,6 +580,17 @@ export default function PackImportModal({
 
               <div className="pack-detail">
                 <div className="pack-detail-main">
+                  {theme && (
+                    <div className="pack-preview-colors" role="group" aria-label="Preview colors">
+                      <span>Preview in</span>
+                      <button type="button" className={`pack-filter-chip${ownColors ? " active" : ""}`} aria-pressed={ownColors} onClick={() => setOwnColors(true)}>
+                        Its own colors
+                      </button>
+                      <button type="button" className={`pack-filter-chip${ownColors ? "" : " active"}`} aria-pressed={!ownColors} onClick={() => setOwnColors(false)}>
+                        Your app colors
+                      </button>
+                    </div>
+                  )}
                   {previewErr && (
                     <div className="msg err" role="alert">Preview error: {previewErr}</div>
                   )}
@@ -498,13 +613,13 @@ export default function PackImportModal({
                         {pack.payload.background && (
                           <div className="pack-bundle-part">
                             <div className="pack-bundle-label">Background: {pack.payload.background.name}</div>
-                            <EffectPreviewBox key={`${pack.id}-bg`} effect={pack.payload.background} kind="background" onError={setPreviewErr} />
+                            <EffectPreviewBox key={`${pack.id}-bg`} effect={pack.payload.background} kind="background" onError={setPreviewErr} themeVars={previewVars} />
                           </div>
                         )}
                         {pack.payload.profileEffect && (
                           <div className="pack-bundle-part">
                             <div className="pack-bundle-label">Profile effect: {pack.payload.profileEffect.name}</div>
-                            <EffectPreviewBox key={`${pack.id}-fx`} effect={pack.payload.profileEffect} kind="profile-effect" onError={setPreviewErr} />
+                            <EffectPreviewBox key={`${pack.id}-fx`} effect={pack.payload.profileEffect} kind="profile-effect" onError={setPreviewErr} themeVars={previewVars} />
                           </div>
                         )}
                       </>
@@ -529,55 +644,73 @@ export default function PackImportModal({
                     </div>
                   )}
 
-                  {presetThemeHit && (
-                    <p className="pack-note">
-                      Built-in theme IDs cannot be overwritten; this theme will be saved with a custom ID.
-                    </p>
-                  )}
-
-                  {collisions.length > 0 && (
-                    <div className="pack-collision">
-                      <div className="pack-collision-title">
-                        Already installed: {collisions.join(", ")}
+                  {installed ? (
+                    <>
+                      <PackUsePanel
+                        key={pack.id}
+                        installed={installed}
+                        updated={updated}
+                        loadCreators={loadCreators}
+                        entityLabel={entityLabel}
+                        onThemeChange={() => onChange?.()}
+                      />
+                      <div className="modal-actions pack-detail-actions">
+                        <button type="button" className="btn-secondary" onClick={closeDetail}>{packEntryId ? "Back to bank" : "Back"}</button>
+                        <button type="button" className="btn-primary" onClick={onClose}>Done</button>
                       </div>
-                      <div className="pack-collision-opts">
-                        <label>
-                          <input
-                            type="radio"
-                            name="pack-collision"
-                            checked={collisionMode === "overwrite"}
-                            onChange={() => setCollisionMode("overwrite")}
-                          />
-                          Update existing
-                        </label>
-                        <label>
-                          <input
-                            type="radio"
-                            name="pack-collision"
-                            checked={collisionMode === "copy"}
-                            onChange={() => setCollisionMode("copy")}
-                          />
-                          Install as a new copy
-                        </label>
+                    </>
+                  ) : (
+                    <>
+                      {presetThemeHit && (
+                        <p className="pack-note">
+                          Built-in theme IDs cannot be overwritten; this theme will be saved with a custom ID.
+                        </p>
+                      )}
+
+                      {collisions.length > 0 && (
+                        <div className="pack-collision">
+                          <div className="pack-collision-title">
+                            Already installed: {collisions.join(", ")}
+                          </div>
+                          <div className="pack-collision-opts">
+                            <label>
+                              <input
+                                type="radio"
+                                name="pack-collision"
+                                checked={collisionMode === "overwrite"}
+                                onChange={() => setCollisionMode("overwrite")}
+                              />
+                              Update existing
+                            </label>
+                            <label>
+                              <input
+                                type="radio"
+                                name="pack-collision"
+                                checked={collisionMode === "copy"}
+                                onChange={() => setCollisionMode("copy")}
+                              />
+                              Install as a new copy
+                            </label>
+                          </div>
+                        </div>
+                      )}
+
+                      <p className="pack-note">
+                        {updating
+                          ? "This replaces the one you have, with any changes you made to it, wherever you use it. Nothing else changes."
+                          : "This only adds it to your styles. You choose where to use it next."}
+                      </p>
+
+                      <div className="modal-actions pack-detail-actions">
+                        <button type="button" className="btn-secondary" onClick={closeDetail}>Back</button>
+                        <button type="button" className="btn-primary" disabled={installing} onClick={handleInstall}>
+                          {updating
+                            ? (installing ? "Updating…" : "Update my style")
+                            : (installing ? "Adding…" : "Add to my styles")}
+                        </button>
                       </div>
-                    </div>
+                    </>
                   )}
-
-                  <label className="pfx-setting pack-activate-check">
-                    <input
-                      type="checkbox"
-                      checked={activate}
-                      onChange={e => setActivate(e.target.checked)}
-                    />
-                    Apply immediately after installing
-                  </label>
-
-                  <div className="modal-actions pack-detail-actions">
-                    <button type="button" className="btn-secondary" onClick={closeDetail}>Back</button>
-                    <button type="button" className="btn-primary" disabled={installing} onClick={handleInstall}>
-                      {installing ? "Installing…" : "Install pack"}
-                    </button>
-                  </div>
                 </aside>
               </div>
             </div>
@@ -631,18 +764,44 @@ export default function PackImportModal({
           </div>
 
           <div className="pack-bank-pane" hidden={Boolean(pack) || tab !== "bank"}>
-            <form className="pack-bank-form" onSubmit={loadBank}>
-              <input
-                type="url"
-                placeholder="https://raw.githubusercontent.com/<user>/vlt-styles/main/manifest.json"
-                value={bankUrl}
-                onChange={e => setBankUrl(e.target.value)}
-                aria-label="Style Bank manifest URL"
-              />
-              <button type="submit" className="btn-primary" disabled={bankLoading}>
-                {bankLoading ? "Loading…" : bankManifest ? "Reload" : "Load bank"}
-              </button>
-            </form>
+            {banks.length > 0 && (
+              <div className="pack-banks" role="group" aria-label="Your Style Banks">
+                {banks.map(b => (
+                  <span key={b.url} className={`pack-bank-chip${b.url === currentUrl ? " active" : ""}`}>
+                    <button type="button" className="pack-bank-pick" aria-pressed={b.url === currentUrl} title={b.url} onClick={() => switchBank(b.url)}>
+                      {bankLabel(b)}
+                    </button>
+                    <button type="button" className="pack-bank-forget" title="Remove from this list" aria-label={`Remove ${bankLabel(b)}`} onClick={() => forgetBank(b.url)}>
+                      <Icon name="close" size={11} />
+                    </button>
+                  </span>
+                ))}
+                {!addingBank && (
+                  <button type="button" className="btn-ghost pack-bank-add" onClick={() => { setAddingBank(true); setError(null); }}>+ Add a bank</button>
+                )}
+                <button type="button" className="icon-btn-sm pack-bank-reload" disabled={bankLoading || !currentUrl} onClick={() => loadBank(currentUrl)} title="Check this bank for new styles" aria-label="Reload this bank">
+                  <Icon name="refresh" size={14} />
+                </button>
+              </div>
+            )}
+
+            {(addingBank || banks.length === 0) && (
+              <form className="pack-bank-form" onSubmit={addBank}>
+                <input
+                  type="url"
+                  placeholder="https://raw.githubusercontent.com/<user>/vlt-styles/main/manifest.json"
+                  value={newUrl}
+                  onChange={e => setNewUrl(e.target.value)}
+                  aria-label="Style Bank manifest URL"
+                />
+                <button type="submit" className="btn-primary" disabled={bankLoading}>
+                  {bankLoading ? "Loading…" : "Load bank"}
+                </button>
+                {addingBank && banks.length > 0 && (
+                  <button type="button" className="btn-ghost" onClick={() => { setAddingBank(false); setNewUrl(""); setError(null); }}>Cancel</button>
+                )}
+              </form>
+            )}
 
             {bankManifest ? (
               <>
@@ -687,10 +846,15 @@ export default function PackImportModal({
                         className={`pack-bank-item${loadingEntryId === entry.id ? " is-loading" : ""}`}
                         disabled={loadingEntryId === entry.id}
                         onClick={() => openBankEntry(entry)}
+                        onPointerEnter={e => { if (e.pointerType !== "touch") startPlaying(entry); }}
+                        onPointerLeave={stopPlaying}
                       >
-                        {entry.preview && (
-                          <img className="pack-bank-thumb" src={entry.preview} alt="" loading="lazy" />
-                        )}
+                        <span className="pack-bank-thumb">
+                          {entry.preview
+                            ? <img src={entry.preview} alt="" loading="lazy" />
+                            : <span className="pack-bank-nothumb">{entry.kind === "theme" ? "Open to preview" : "Hover to preview"}</span>}
+                          {playing?.id === entry.id && <PackCardPreview pack={playing.pack} themeVars={playingVars} />}
+                        </span>
                         <div className="pack-bank-item-head">
                           <span className="pack-kind-badge">{KIND_LABELS[entry.kind]}</span>
                           {entry.version && <span className="pack-version">v{entry.version}</span>}
@@ -712,7 +876,7 @@ export default function PackImportModal({
                 )}
               </>
             ) : (
-              <p className="pack-note">
+              bankLoading ? <p className="pack-note">Loading the bank…</p> : banks.length === 0 && <p className="pack-note">
                 Paste a <code>manifest.json</code> URL from a Vlt Style Bank repo to browse, preview, and install community effects, backgrounds, themes, and bundles.
               </p>
             )}

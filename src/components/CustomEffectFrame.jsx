@@ -1,6 +1,6 @@
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import {
-  MSG, buildSrcDoc, diffFrameState, isFrameMessage, normalizeAvoid, readThemeVars, themeVarsToCss,
+  MSG, buildSrcDoc, diffFrameState, isFrameMessage, normalizeAvoid, readThemeVars, themeVarsToCss, tintMarkup,
 } from "../lib/effectFrame.js";
 import { refreshFramePointer, registerFramePointer } from "../lib/framePointer.js";
 
@@ -9,10 +9,16 @@ function readHostTheme() {
   return { vars, css: themeVarsToCss(vars) };
 }
 
+function overlayTheme(host, own) {
+  if (!own) return host;
+  const vars = { ...host.vars, ...own };
+  return { vars, css: themeVarsToCss(vars) };
+}
+
 // Snapshot the frame document is built from. It only changes when the pack
 // content/seed changes or the running frame asks for a reload, so size and
 // theme changes reach a live frame by postMessage instead of a full reload.
-function makeBoot({ effect, seed, w, h, avoid, theme }, rev) {
+function makeBoot({ effect, seed, w, h, avoid, theme, tint }, rev) {
   return {
     rev,
     html: effect?.html || "",
@@ -24,14 +30,19 @@ function makeBoot({ effect, seed, w, h, avoid, theme }, rev) {
     avoid: normalizeAvoid(avoid),
     themeCss: theme.css,
     themeVars: theme.vars,
+    tint,
   };
 }
 
 // Sandboxed transparent iframe that runs any HTML/CSS/JS profile effect.
-export default function CustomEffectFrame({ effect, seed, w, h, avoid, onError }) {
+// `themeVars` (keep its identity stable) replaces some of the app's theme
+// colours for this frame alone; `tint` repaints everything in it in one colour.
+export default function CustomEffectFrame({ effect, seed, w, h, avoid, onError, themeVars = null, tint: tintColor = null }) {
   const token = `pfx-${useId()}`;
   const frameRef = useRef(null);
-  const [theme, setTheme] = useState(readHostTheme);
+  const [hostTheme, setHostTheme] = useState(readHostTheme);
+  const theme = useMemo(() => overlayTheme(hostTheme, themeVars), [hostTheme, themeVars]);
+  const tint = useMemo(() => tintMarkup(tintColor), [tintColor]);
   const [visible, setVisible] = useState(() => (typeof document === "undefined" ? true : !document.hidden));
 
   useEffect(() => {
@@ -41,7 +52,7 @@ export default function CustomEffectFrame({ effect, seed, w, h, avoid, onError }
   }, []);
 
   const live = Boolean(visible && effect && w && h);
-  const [boot, setBoot] = useState(() => (live ? makeBoot({ effect, seed, w, h, avoid, theme }, 0) : null));
+  const [boot, setBoot] = useState(() => (live ? makeBoot({ effect, seed, w, h, avoid, theme, tint }, 0) : null));
 
   // Rebuild only when the pack itself changes (by content, not object identity).
   if (!live) {
@@ -53,7 +64,7 @@ export default function CustomEffectFrame({ effect, seed, w, h, avoid, onError }
     || boot.js !== (effect.js || "")
     || boot.seed !== String(seed ?? "")
   ) {
-    setBoot(makeBoot({ effect, seed, w, h, avoid, theme }, (boot?.rev ?? -1) + 1));
+    setBoot(makeBoot({ effect, seed, w, h, avoid, theme, tint }, (boot?.rev ?? -1) + 1));
   }
 
   const latestRef = useRef(null);
@@ -92,7 +103,7 @@ export default function CustomEffectFrame({ effect, seed, w, h, avoid, onError }
   }, [boot]);
 
   useLayoutEffect(() => {
-    latestRef.current = { w, h, avoid: normalizeAvoid(avoid), themeCss: theme.css, themeVars: theme.vars };
+    latestRef.current = { w, h, avoid: normalizeAvoid(avoid), themeCss: theme.css, themeVars: theme.vars, tint };
     onErrorRef.current = onError;
     pushRef.current = push;
   });
@@ -105,7 +116,7 @@ export default function CustomEffectFrame({ effect, seed, w, h, avoid, onError }
   useEffect(() => {
     const sync = () => {
       const next = readHostTheme();
-      setTheme(prev => (prev.css === next.css ? prev : next));
+      setHostTheme(prev => (prev.css === next.css ? prev : next));
     };
     sync();
     const mo = new MutationObserver(sync);

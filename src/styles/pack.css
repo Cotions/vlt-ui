@@ -205,13 +205,34 @@
 .pack-bank-item:focus-visible { outline: 2px solid var(--glow); outline-offset: 2px; }
 .pack-bank-item.is-loading { opacity: 0.6; cursor: progress; }
 .pack-bank-thumb {
+  position: relative;
+  display: block;
   width: calc(100% + 28px);
   margin: -12px -14px 4px;
   aspect-ratio: 16 / 7;
-  object-fit: cover;
-  border-radius: 10px 10px 0 0;
+  overflow: hidden;
+  border-radius: 9px 9px 0 0;
   background: var(--bg);
 }
+.pack-bank-thumb img { display: block; width: 100%; height: 100%; object-fit: cover; }
+.pack-bank-nothumb { position: absolute; inset: 0; display: grid; place-items: center; font-size: 12px; color: var(--muted); }
+
+/* A pack playing live inside its bank card (PackCardPreview). */
+.pack-scene-box { position: absolute; inset: 0; overflow: hidden; background: var(--bg); }
+.pack-scene { position: relative; transform-origin: 0 0; background: var(--bg); }
+.pack-scene-card {
+  position: absolute; z-index: 2; overflow: hidden;
+  border-radius: 14px; border: 1px solid var(--border); background: var(--bg);
+  display: flex; align-items: flex-start; padding: 16px;
+}
+.pack-scene-card.is-full { inset: 0; border: 0; border-radius: 0; }
+.pack-scene-id {
+  position: relative; z-index: 2; display: flex; align-items: center; gap: 12px;
+  padding: 8px 18px 8px 8px; border-radius: 14px;
+  background: rgba(12, 14, 20, 0.62); border: 1px solid rgba(255, 255, 255, 0.08);
+}
+.pack-scene-pic { width: 52px; height: 52px; border-radius: 50%; background: linear-gradient(135deg, var(--glow), var(--accent)); }
+.pack-scene-name { width: 96px; height: 11px; border-radius: 6px; background: rgba(255, 255, 255, 0.55); }
 .pack-bank-item:hover {
   border-color: rgba(var(--glow-rgb), 0.4);
   background: rgba(var(--accent-rgb), 0.1);
@@ -256,7 +277,7 @@
 .pack-detail-pos { font-family: var(--mono); font-size: 12px; color: var(--muted); min-width: 52px; text-align: center; }
 .pack-detail {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) 320px;
+  grid-template-columns: minmax(0, 1fr) 340px;
   gap: 22px;
   align-items: start;
 }
@@ -354,4 +375,62 @@
 .pack-collision-opts label { display: inline-flex; align-items: center; gap: 6px; cursor: pointer; }
 .pack-note { margin: 0; font-size: var(--fs-sm); color: var(--muted); line-height: 1.5; }
 .pack-note code { font-family: var(--mono); color: var(--accent-text); }
-.pack-activate-check { margin-bottom: 0; }
+
+/* Saved banks */
+.pack-banks { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.pack-bank-chip {
+  display: inline-flex; align-items: center; max-width: 320px;
+  border-radius: 8px; border: 1px solid var(--border); background: var(--surface-2); color: var(--text-dim);
+}
+.pack-bank-chip.active {
+  color: var(--text);
+  border-color: rgba(var(--glow-rgb), 0.45);
+  background: rgba(var(--accent-rgb), 0.18);
+}
+.pack-bank-pick, .pack-bank-forget { background: transparent; border: 0; color: inherit; cursor: pointer; }
+.pack-bank-pick {
+  min-width: 0; padding: 7px 4px 7px 12px; font-size: var(--fs-sm); font-weight: 600;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.pack-bank-forget { display: grid; place-items: center; padding: 8px 9px 8px 5px; color: var(--muted); }
+.pack-bank-forget:hover { color: var(--text); }
+.pack-bank-pick:focus-visible, .pack-bank-forget:focus-visible { outline: 2px solid var(--glow); outline-offset: -2px; border-radius: 7px; }
+.pack-bank-add { font-size: var(--fs-sm); }
+.pack-bank-reload { margin-left: auto; }
+.pack-preview-colors { display: flex; align-items: center; gap: 6px; font-size: 12px; color: var(--muted); }
+.pack-preview-colors span { margin-right: 4px; }
+
+/* After installing: what to use it for */
+.pack-use { display: flex; flex-direction: column; gap: 12px; }
+.pack-use-done {
+  display: flex; align-items: center; gap: 8px; padding: 9px 11px; border-radius: 8px;
+  font-size: var(--fs-sm); font-weight: 600; color: var(--text);
+  background: rgba(var(--accent-rgb), 0.16); border: 1px solid rgba(var(--glow-rgb), 0.35);
+}
+.pack-use-done .icon { color: var(--glow); flex: none; }
+.pack-use-head { font-size: var(--fs-sm); font-weight: 700; color: var(--text); }
+.pack-use-creators { display: flex; flex-direction: column; gap: 8px; }
+.pack-use-color { display: flex; align-items: center; gap: 8px; font-size: var(--fs-sm); color: var(--text-dim); cursor: pointer; }
+.pack-use-search {
+  width: 100%; padding: 7px 10px; border-radius: 8px; border: 1px solid var(--border);
+  background: var(--bg); color: var(--text); font-size: var(--fs-sm);
+}
+.pack-use-list {
+  display: flex; flex-direction: column; max-height: 232px; overflow-y: auto; padding: 4px;
+  border-radius: 8px; border: 1px solid var(--border); background: var(--bg);
+}
+.pack-use-list .pack-note { padding: 6px 8px; }
+.pack-use-creator {
+  display: flex; align-items: center; justify-content: space-between; gap: 8px; flex: none; width: 100%;
+  padding: 7px 9px; border: 0; border-radius: 6px; background: transparent; color: var(--text-dim);
+  font-size: var(--fs-sm); text-align: left; cursor: pointer;
+}
+.pack-use-creator span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pack-use-creator:hover, .pack-use-creator:focus-visible { background: rgba(255, 255, 255, 0.05); color: var(--text); }
+.pack-use-creator.is-on { background: rgba(var(--accent-rgb), 0.2); color: var(--text); }
+.pack-use-creator .icon { flex: none; color: var(--glow); }
+.pack-use-row { display: flex; align-items: center; gap: 10px; }
+.pack-use-row > .icon { flex: none; color: var(--muted); }
+.pack-use-row > button { display: inline-flex; align-items: center; gap: 5px; flex: none; padding: 5px 11px; font-size: var(--fs-sm); }
+.pack-use-text { flex: 1; min-width: 0; display: flex; flex-direction: column; font-size: var(--fs-sm); color: var(--text); }
+.pack-use-text small { font-size: 12px; color: var(--muted); }

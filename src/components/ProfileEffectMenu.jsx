@@ -1,11 +1,88 @@
 import { useEffect, useRef, useState } from "react";
 import Icon from "./Icon.jsx";
 import EffectStudio from "./EffectStudio.jsx";
-import { getAllEffects, getEffectById, saveCustomEffect, setArtistEffect } from "../lib/profileEffects.js";
+import {
+  followsAppColor, getAllEffects, getEffectById, resolveEffect, saveCustomEffect, setArtistEffect, setCreatorColor,
+} from "../lib/profileEffects.js";
+import { allThemes } from "../lib/theme.js";
 import { STARTER_TEMPLATES } from "../lib/effectBuiltins.js";
 
+const MAX_SWATCHES = 15;
+
+/* The creator's own colour: the app theme's, a theme's, or any other. Applied
+   as it is picked, so the card behind the menu is the preview. */
+function ColorSection({ artistKey, prefs, entityLabel }) {
+  const own = prefs.colors[artistKey] || null;
+  // Picking a colour repaints the whole effect, so it always shows, unless
+  // that was switched off while this menu was open.
+  const [accentsOnly, setAccentsOnly] = useState(false);
+  const effect = getEffectById(resolveEffect(prefs, artistKey), prefs);
+
+  const swatches = [];
+  for (const t of allThemes()) {
+    const color = t.base.toLowerCase();
+    if (swatches.length < MAX_SWATCHES && !swatches.some(s => s.color === color)) swatches.push({ color, name: t.name });
+  }
+  const isSwatch = swatches.some(s => s.color === own?.color);
+  const pick = color => setCreatorColor(artistKey, color, { whole: !accentsOnly });
+
+  return (
+    <div className="pfx-color" role="group" aria-label={`Color for this ${entityLabel}`}>
+      <div className="pfx-color-head">
+        <span>Color</span>
+        <button type="button" className="pfx-color-reset" disabled={!own} onClick={() => setCreatorColor(artistKey, null)}>
+          {own ? "Follow app theme" : "Following app theme"}
+        </button>
+      </div>
+      <div className="pfx-swatches">
+        {swatches.map(s => (
+          <button
+            type="button"
+            key={s.color}
+            className={`pfx-swatch${own?.color === s.color ? " is-on" : ""}`}
+            style={{ background: s.color }}
+            aria-pressed={own?.color === s.color}
+            aria-label={s.name}
+            title={s.name}
+            onClick={() => pick(s.color)}
+          />
+        ))}
+        <label
+          className={`pfx-swatch pfx-swatch-any${own && !isSwatch ? " is-on" : ""}`}
+          style={own && !isSwatch ? { background: own.color } : undefined}
+          title="Any color"
+        >
+          <input type="color" aria-label="Any color" value={own?.color || "#a78bfa"} onChange={e => pick(e.target.value)} />
+        </label>
+      </div>
+      {own && effect && (
+        <>
+          <label className="pfx-color-whole">
+            <input
+              type="checkbox"
+              checked={own.whole}
+              onChange={e => {
+                setAccentsOnly(!e.target.checked);
+                setCreatorColor(artistKey, own.color, { whole: e.target.checked });
+              }}
+            />
+            Recolor the whole effect
+          </label>
+          {!own.whole && (
+            <p className="pfx-color-note">
+              {followsAppColor(effect)
+                ? "Only the parts drawn in the app color change. In some effects that is very little."
+                : `${effect.name} has fixed colors, so only the text and buttons on the card change.`}
+            </p>
+          )}
+        </>
+      )}
+    </div>
+  );
+}
+
 /* Corner sparkle button on a creator's banner for picking or customizing their
-   profile effect. Supports either:
+   profile effect and colour. Supports either:
    - renderStudioAction / onOpenStudio (e.g. navigate to Settings -> Appearance)
    - inline Studio modal (default when neither is supplied, or inlineStudio=true). */
 export default function ProfileEffectMenu({
@@ -98,6 +175,8 @@ export default function ProfileEffectMenu({
       </button>
       {open && (
         <div className={menuClassName} role="menu">
+          <ColorSection artistKey={key} prefs={prefs} entityLabel={entityLabel} />
+          <div className={sepClassName} />
           {options.map(o => (
             <button
               type="button"

@@ -3,6 +3,7 @@
 // with a backend can pass a transport to configureProfileEffects to sync them.
 import { useSyncExternalStore } from "react";
 import { BUILTIN_BACKGROUNDS, BUILTIN_EFFECTS, DEFAULT_BACKGROUND } from "./effectBuiltins.js";
+import { creatorColorVars, isHex } from "./theme.js";
 
 export const DEFAULT_EFFECT = "celestial";
 
@@ -14,6 +15,7 @@ const EMPTY = {
   enabled: true,
   fallback: DEFAULT_EFFECT,
   artists: {},
+  colors: {},
   custom: [],
   background: DEFAULT_BACKGROUND,
   custom_backgrounds: [],
@@ -84,12 +86,25 @@ export function getAgentPath() {
   return apiTransport?.agentPath || null;
 }
 
+// { creator key: { color: "#rrggbb", whole } }. `whole` repaints the creator's
+// entire effect in the colour; without it only the parts drawn in the app's
+// accent colour change.
+function cleanColors(raw) {
+  const out = {};
+  if (!raw || typeof raw !== "object") return out;
+  for (const [key, v] of Object.entries(raw)) {
+    if (isHex(v?.color)) out[key] = { color: v.color.toLowerCase(), whole: v.whole !== false };
+  }
+  return out;
+}
+
 function normalize(raw) {
   if (!raw || typeof raw !== "object") return EMPTY;
   return {
     enabled: raw.enabled !== false,
     fallback: typeof raw.fallback === "string" && raw.fallback ? raw.fallback : DEFAULT_EFFECT,
     artists: raw.artists && typeof raw.artists === "object" ? { ...raw.artists } : {},
+    colors: cleanColors(raw.colors),
     custom: Array.isArray(raw.custom) ? raw.custom : [],
     background: typeof raw.background === "string" && raw.background ? raw.background : DEFAULT_BACKGROUND,
     custom_backgrounds: Array.isArray(raw.custom_backgrounds) ? raw.custom_backgrounds : [],
@@ -115,11 +130,27 @@ function writeLocal(next) {
   if (typeof window !== "undefined") window.dispatchEvent(new Event(eventName));
 }
 
+// Colour picks not saved by the backend yet: dragging in a colour picker makes
+// many, so they are sent once it settles. Until then any state the backend
+// returns (a refresh on focus, say) must not put the old colour back.
+const COLOR_SAVE_DELAY = 250;
+const pendingColors = new Map(); // creator key -> { value: {color, whole} | null, timer }
+
+function writeRemote(state) {
+  if (!pendingColors.size) { writeLocal(state); return; }
+  const colors = { ...cleanColors(state.colors) };
+  for (const [key, { value }] of pendingColors) {
+    if (value) colors[key] = value;
+    else delete colors[key];
+  }
+  writeLocal({ ...state, colors });
+}
+
 export async function refreshProfileEffects() {
   if (!apiTransport) return read();
   try {
     const data = await apiTransport.get();
-    if (data && typeof data === "object") writeLocal(data);
+    if (data && typeof data === "object") writeRemote(data);
   } catch {
     /* backend offline: keep local cache */
   }
@@ -161,10 +192,10 @@ export function getEffectById(id, prefs = read()) {
 }
 
 function pushPrefs(patch) {
-  if (!apiTransport) return;
-  Promise.resolve()
+  if (!apiTransport) return Promise.resolve();
+  return Promise.resolve()
     .then(() => apiTransport.patch(patch))
-    .then(d => { if (d?.state) writeLocal(d.state); })
+    .then(d => { if (d?.state) writeRemote(d.state); })
     .catch(() => {});
 }
 
@@ -187,6 +218,31 @@ export function setArtistEffect(artistKey, id) {
   pushPrefs({ artist: key, effect: id });
 }
 
+// Give one creator their own colour, or null to follow the app theme again.
+// `whole` keeps its current setting when left out, and starts on.
+export function setCreatorColor(artistKey, color, { whole } = {}) {
+  const key = String(artistKey);
+  const colors = { ...read().colors };
+  const value = isHex(color)
+    ? { color: color.toLowerCase(), whole: whole ?? colors[key]?.whole ?? true }
+    : null;
+  if (value) colors[key] = value;
+  else delete colors[key];
+  writeLocal({ ...read(), colors });
+  if (!apiTransport) return;
+
+  clearTimeout(pendingColors.get(key)?.timer);
+  const entry = { value };
+  entry.timer = setTimeout(() => {
+    const done = () => { if (pendingColors.get(key) === entry) pendingColors.delete(key); };
+    pushPrefs({ artist: key, color: value?.color ?? null, color_whole: value?.whole ?? true }).then(done);
+  }, COLOR_SAVE_DELAY);
+  pendingColors.set(key, entry);
+}
+
+// The most custom effects, and the most custom backgrounds, the backends keep.
+export const MAX_CUSTOM = 100;
+
 export async function saveCustomEffect(effect) {
   const cur = read();
   const optimistic = {
@@ -206,7 +262,7 @@ export async function saveCustomEffect(effect) {
 
   try {
     const data = await apiTransport?.saveCustomEffect(optimistic);
-    if (data?.state) writeLocal(data.state);
+    if (data?.state) writeRemote(data.state);
     if (data?.effect) return data.effect;
   } catch {
     /* keep local copy when offline */
@@ -226,7 +282,7 @@ export async function deleteCustomEffect(id) {
 
   try {
     const data = await apiTransport?.deleteCustomEffect(id);
-    if (data?.state) writeLocal(data.state);
+    if (data?.state) writeRemote(data.state);
   } catch {
     /* keep local deletion when offline */
   }
@@ -237,6 +293,24 @@ export function resolveEffect(prefs, artistKey) {
   if (!prefs.enabled) return null;
   const id = prefs.artists[String(artistKey)] ?? prefs.fallback;
   return id === "none" ? null : id;
+}
+
+// The creator's own { color, whole }, or null when they follow the app theme.
+export function resolveCreatorColor(prefs, artistKey) {
+  if (!prefs.enabled) return null;
+  return prefs.colors?.[String(artistKey)] || null;
+}
+
+// Style for the creator's card, so its accents take their colour too.
+export function creatorCardStyle(prefs, artistKey) {
+  const own = resolveCreatorColor(prefs, artistKey);
+  return own ? creatorColorVars(own.color) : undefined;
+}
+
+// False when nothing in the effect is drawn in the app's colour: a theme or a
+// creator colour then changes it only by repainting the whole effect.
+export function followsAppColor(effect) {
+  return /--(accent|glow)\b/.test(`${effect?.html || ""}${effect?.css || ""}${effect?.js || ""}`);
 }
 
 // --- Full-app backgrounds ---
@@ -276,7 +350,7 @@ export async function saveCustomBackground(bg, { activate = false } = {}) {
 
   try {
     const data = await apiTransport?.saveCustomBackground(optimistic, { activate });
-    if (data?.state) writeLocal(data.state);
+    if (data?.state) writeRemote(data.state);
     if (data?.background) return data.background;
   } catch {
     /* keep local copy when offline */
@@ -292,7 +366,7 @@ export async function deleteCustomBackground(id) {
 
   try {
     const data = await apiTransport?.deleteCustomBackground(id);
-    if (data?.state) writeLocal(data.state);
+    if (data?.state) writeRemote(data.state);
   } catch {
     /* keep local deletion */
   }

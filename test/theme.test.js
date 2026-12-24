@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
-  DEFAULT_THEME_ID, PHOSPHOR, PRESETS, applyTheme, contrast, isHex, palette, themeColors,
+  DEFAULT_THEME_ID, PHOSPHOR, PRESETS, applyTheme, contrast, creatorColorVars, isHex, palette, themeColors, tintTables,
 } from "../src/lib/theme.js";
 
 test("all preset themes derive accessible button contrast", () => {
@@ -44,4 +44,22 @@ test("a theme switched in another tab is applied in this one", t => {
   assert.deepEqual(vars, {});
   listeners[0]({ key: "vlt:theme" });
   assert.equal(vars["--accent"], palette(ember)["--accent"]);
+});
+
+test("tintTables run from black through the colour itself to white", () => {
+  for (const color of ["#a33b20", "#000000", "#ffffff", "#fbbf24"]) {
+    const tables = tintTables(color);
+    for (const t of tables) {
+      assert.ok(t.every((v, i) => v >= 0 && v <= 1 && (i === 0 || v >= t[i - 1])), color);
+      assert.equal(t[0], 0);
+      assert.equal(t.at(-1), 1);
+    }
+  }
+  const [r, g, b] = tintTables("#a33b20").map(t => t[6]);
+  assert.ok(r > g && g > b, "mid tones take the colour's hue");
+});
+
+test("creatorColorVars covers the whole accent group", () => {
+  assert.deepEqual(Object.keys(creatorColorVars("#a33b20")).sort(), Object.keys(PHOSPHOR).sort());
+  assert.equal(creatorColorVars("red"), null);
 });

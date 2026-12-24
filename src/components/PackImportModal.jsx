@@ -3,6 +3,7 @@ import { createPortal } from "react-dom";
 import Icon from "./Icon.jsx";
 import CustomEffectFrame from "./CustomEffectFrame.jsx";
 import PackCardPreview from "./PackCardPreview.jsx";
+import PackStill from "./PackStill.jsx";
 import PackUsePanel from "./PackUsePanel.jsx";
 import { bankNews, collectPacks, deleteBankCopy, readBankCopy, writeBankCopy } from "../lib/bankStore.js";
 import { installPack } from "../lib/packInstall.js";
@@ -11,6 +12,7 @@ import {
 } from "../lib/savedBanks.js";
 import { themeColors } from "../lib/theme.js";
 import { useElementWidth } from "../lib/useElementWidth.js";
+import { useHoverPlay } from "../lib/useHoverPlay.js";
 import {
   isPresetThemeId, validateManifest, validatePack,
 } from "../lib/vltPack.js";
@@ -155,8 +157,6 @@ function hasPresetThemeCollision(pack) {
   return false;
 }
 
-const HOVER_DELAY = 350;
-
 const COPY_LABELS = { saving: "saving them here…", saved: "saved on this computer", offline: "offline, saved copy" };
 
 async function fetchJson(url, cache = "default") {
@@ -215,8 +215,7 @@ export default function PackImportModal({
   const [bankFilter, setBankFilter] = useState("all");
   const [bankSearch, setBankSearch] = useState("");
   const [loadingEntryId, setLoadingEntryId] = useState(null);
-  // The one card playing live, { id, pack }: many at once would be too heavy.
-  const [playing, setPlaying] = useState(null);
+  const { playing, start: startPlaying, stop: stopPlaying } = useHoverPlay();
 
   const fileInputRef = useRef(null);
   const scrollRef = useRef(null);
@@ -226,7 +225,6 @@ export default function PackImportModal({
   const bankPacksRef = useRef(Promise.resolve({}));
   const openSeqRef = useRef(0);
   const bankSeqRef = useRef(0);
-  const hoverRef = useRef({ id: null, timer: 0 });
 
   const collisions = useMemo(() => findCollisions(pack, existingIds), [pack, existingIds]);
   const updating = collisions.length > 0 && collisionMode === "overwrite";
@@ -480,6 +478,16 @@ export default function PackImportModal({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
+  async function keptRaw(entry) {
+    return entry.hash ? (await bankPacksRef.current)[entry.hash] : null;
+  }
+
+  // The entry's pack if it takes no download, else null: a card's picture is not
+  // worth a request per card to a bank that is not kept on this computer.
+  async function localEntryPack(entry) {
+    return entry.pack || packCacheRef.current.get(entry.id) || (await keptRaw(entry) ? fetchEntryPack(entry) : null);
+  }
+
   // The entry's pack: from this computer when kept, otherwise downloaded once per
   // bank visit. Throws when it can't be had.
   async function fetchEntryPack(entry) {
@@ -487,31 +495,15 @@ export default function PackImportModal({
     if (cached) return cached;
     if (!entry.url) throw new Error("the bank gives no download address");
     const bankSeq = bankSeqRef.current;
-    const kept = entry.hash ? (await bankPacksRef.current)[entry.hash] : null;
-    const validated = validatePack(kept || await fetchJson(entry.url));
+    const validated = validatePack(await keptRaw(entry) || await fetchJson(entry.url));
     if (!validated.ok) throw new Error(validated.error);
     if (bankSeq === bankSeqRef.current) packCacheRef.current.set(entry.id, validated.pack);
     return validated.pack;
   }
 
-  function stopPlaying() {
-    clearTimeout(hoverRef.current.timer);
-    hoverRef.current = { id: null, timer: 0 };
-    setPlaying(null);
-  }
-  useEffect(() => () => clearTimeout(hoverRef.current.timer), []);
-
   // Resting on a card plays that style live in it.
-  function startPlaying(entry) {
-    if (entry.kind === "theme" || hoverRef.current.id === entry.id) return;
-    stopPlaying();
-    const timer = setTimeout(async () => {
-      try {
-        const next = await fetchEntryPack(entry);
-        if (hoverRef.current.id === entry.id) setPlaying({ id: entry.id, pack: next });
-      } catch { /* opening the card reports it */ }
-    }, HOVER_DELAY);
-    hoverRef.current = { id: entry.id, timer };
+  function playEntry(entry) {
+    if (entry.kind !== "theme") startPlaying(entry.id, () => fetchEntryPack(entry));
   }
 
   async function openBankEntry(entry) {
@@ -900,13 +892,13 @@ export default function PackImportModal({
                         className={`pack-bank-item${loadingEntryId === entry.id ? " is-loading" : ""}`}
                         disabled={loadingEntryId === entry.id}
                         onClick={() => openBankEntry(entry)}
-                        onPointerEnter={e => { if (e.pointerType !== "touch") startPlaying(entry); }}
+                        onPointerEnter={e => { if (e.pointerType !== "touch") playEntry(entry); }}
                         onPointerLeave={stopPlaying}
                       >
                         <span className="pack-bank-thumb">
                           {entry.preview
                             ? <img src={entry.preview} alt="" loading="lazy" />
-                            : <span className="pack-bank-nothumb">{entry.kind === "theme" ? "Open to preview" : "Hover to preview"}</span>}
+                            : <PackStill item={entry} load={localEntryPack} placeholder={entry.kind === "theme" ? "Open to preview" : "Hover to preview"} />}
                           {playing?.id === entry.id && <PackCardPreview pack={playing.pack} themeVars={playingVars} />}
                         </span>
                         <div className="pack-bank-item-head">

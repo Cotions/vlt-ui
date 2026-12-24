@@ -7,7 +7,7 @@ Shared UI components, live effects runtime, colour theme engine, rating utilitie
 Needs React 18 or 19 and a bundler that compiles JSX from `node_modules`. Vite with `@vitejs/plugin-react` does this as is.
 
 ```bash
-npm install github:Cotions/vlt-ui#v0.4.0
+npm install github:Cotions/vlt-ui#v0.5.0
 ```
 
 ```jsx
@@ -127,12 +127,17 @@ A bank can be downloaded once and kept (in IndexedDB). It needs two things in it
 - Later visits download the manifest, and only the packs whose `hash` is new. With more than 10 new ones they take the single file again.
 - **Sync** does the same check while the bank is open, and says what it found.
 - Without a connection the kept copy is shown.
+- Every card shows a picture of its pack, made from the kept copy.
 
-A bank without these still works: each pack is downloaded when its card is hovered or opened.
+A bank without these still works: each pack is downloaded when its card is hovered or opened, and has no picture until then unless its entry lists a `preview` image.
 
-### One creator's own colour
+### One creator's style
 
-`ProfileEffectMenu` also sets a colour for its creator. It is stored next to their effect, as `prefs.colors[key] = { color, whole }`, and leaves the app theme alone. To show it:
+`ProfileEffectMenu` is the sparkle button on a creator's card. It opens a window with every effect to search and preview, and the creator's own colour. Pass `name` for its title. Each card shows a still of its effect, which plays on hover. A pick applies at once, and "Undo changes" puts back what they had when it was opened.
+
+#### Their own colour
+
+The same window sets a colour for its creator. It is stored next to their effect, as `prefs.colors[key] = { color, whole }`, and leaves the app theme alone. To show it:
 
 ```jsx
 <section style={{ position: "relative", ...creatorCardStyle(prefs, "ada") }}>
@@ -142,6 +147,10 @@ A bank without these still works: each pack is downloaded when its card is hover
 With `whole` the complete effect is repainted in shades of that colour, including effects with fixed colours. Without it, only the parts an effect draws in the theme's colour change.
 
 A backend stores it from the same PATCH as the effect: `{ "artist": key, "color": "#rrggbb", "color_whole": true }`, or `"color": null` to follow the app theme again. `effect` is left out of that request and must stay as it was.
+
+### Upgrading from 0.4
+
+- `ProfileEffectMenu` opens a window instead of a dropdown: drop `menuClassName`, `optionClassName` and the other class props, and pass `name` if you use `artistKey`. A `renderStudioAction` still uses the `pfx-option` classes.
 
 ### Upgrading from 0.2
 

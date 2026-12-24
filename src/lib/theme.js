@@ -146,6 +146,30 @@ export function themeColors(theme) {
   return theme.id === DEFAULT_THEME_ID ? PHOSPHOR : palette(theme);
 }
 
+// --- One creator's own colour ---
+
+// The accent group derived from one colour, to set on that creator's card. Text
+// and glows stay readable whatever is picked, like an app theme's.
+export function creatorColorVars(color) {
+  return isHex(color) ? palette({ base: color }) : null;
+}
+
+export const LUMA = [0.2126, 0.7152, 0.0722];
+const TINT_STEPS = 16;
+
+// Lookup tables that repaint any picture in shades of one colour: brightness in,
+// colour of that brightness out (black, the colour itself, then white). Used by
+// an SVG feComponentTransfer, so it works on effects with fixed colours too.
+export function tintTables(color) {
+  const rgb = hexToRgb(color).map(v => v / 255);
+  const own = rgb.reduce((sum, v, i) => sum + v * LUMA[i], 0);
+  return rgb.map(v => Array.from({ length: TINT_STEPS + 1 }, (_, i) => {
+    const l = i / TINT_STEPS;
+    const out = l <= own ? (own ? v * l / own : 0) : v + (1 - v) * (l - own) / (1 - own);
+    return Number(out.toFixed(4));
+  }));
+}
+
 function readJson(key, fallback) {
   try { return JSON.parse(localStorage.getItem(key)) ?? fallback; } catch { return fallback; }
 }

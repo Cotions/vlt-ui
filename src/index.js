@@ -7,6 +7,7 @@ export { default as ProfileEffectMenu } from "./components/ProfileEffectMenu.jsx
 export { RatingInput, Stars } from "./components/Rating.jsx";
 
 export * from "./lib/effectBuiltins.js";
+export * from "./lib/packInstall.js";
 export * from "./lib/profileEffects.js";
 export * from "./lib/rating.js";
 export * from "./lib/theme.js";

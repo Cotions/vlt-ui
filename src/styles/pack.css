@@ -179,6 +179,9 @@
   background: var(--surface);
   border-bottom: 1px solid var(--border-soft, var(--border));
 }
+@media (max-width: 720px) {
+  .pack-bank-controls { top: -14px; margin: 0 -14px; padding: 10px 14px; }
+}
 .pack-bank-count { font-size: 12px; color: var(--muted); white-space: nowrap; }
 .pack-bank-grid {
   display: grid;
@@ -219,6 +222,11 @@
 
 /* A pack playing live inside its bank card (PackCardPreview). */
 .pack-scene-box { position: absolute; inset: 0; overflow: hidden; background: var(--bg); }
+/* Playing, over the card's picture: let it draw something first. */
+.pack-bank-thumb > .pack-scene-box.is-live { animation: pack-scene-in 0.2s 0.15s both; }
+@keyframes pack-scene-in { from { opacity: 0; } }
+.pack-still { position: absolute; inset: 0; }
+.pack-still-theme { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; gap: 10px; }
 .pack-scene { position: relative; transform-origin: 0 0; background: var(--bg); }
 .pack-scene-card {
   position: absolute; z-index: 2; overflow: hidden;
@@ -437,3 +445,21 @@
 .pack-use-row > button { display: inline-flex; align-items: center; gap: 5px; flex: none; padding: 5px 11px; font-size: var(--fs-sm); }
 .pack-use-text { flex: 1; min-width: 0; display: flex; flex-direction: column; font-size: var(--fs-sm); color: var(--text); }
 .pack-use-text small { font-size: 12px; color: var(--muted); }
+
+/* One creator's style (CreatorStyleModal) */
+.cstyle-title { flex: 1 1 0; min-width: 0; }
+.cstyle-title span { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.cstyle-grid { grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); }
+.cstyle-grid .pack-bank-item { min-height: 0; }
+.cstyle-grid .pack-bank-item-hint { -webkit-line-clamp: 2; }
+.cstyle-grid .pack-bank-item.is-on { border-color: var(--glow); background: rgba(var(--accent-rgb), 0.16); }
+.cstyle-on {
+  position: absolute; top: 8px; right: 8px; display: inline-flex; align-items: center; gap: 4px;
+  padding: 3px 8px; border-radius: 999px; background: var(--accent); color: var(--on-accent); font-size: 11px; font-weight: 700;
+}
+.cstyle-preview {
+  position: relative; aspect-ratio: 16 / 7; overflow: hidden;
+  border-radius: 9px; border: 1px solid var(--border); background: var(--bg);
+}
+.cstyle-now { display: flex; flex-direction: column; gap: 2px; font-size: 15px; color: var(--text); }
+.cstyle-now span { font-size: 12px; color: var(--muted); }

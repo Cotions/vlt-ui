@@ -1,19 +1,8 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { getEffectById, useEffectPrefs } from "../lib/profileEffects.js";
 import { creatorColorVars } from "../lib/theme.js";
+import { useSettled } from "../lib/useSettled.js";
 import CustomEffectFrame from "./CustomEffectFrame.jsx";
-
-// The value once it has stopped changing: some effects restart when their
-// colours change, so they should not follow every step of a colour picker.
-function useSettled(value, ms) {
-  const [settled, setSettled] = useState(value);
-  useEffect(() => {
-    if (settled === value) return undefined;
-    const t = setTimeout(() => setSettled(value), ms);
-    return () => clearTimeout(t);
-  }, [settled, value, ms]);
-  return settled;
-}
 
 // Decorative overlay on the creator profile banner. Measures the host panel
 // and the avatar/identity region (safe zone) and passes them to the effect.

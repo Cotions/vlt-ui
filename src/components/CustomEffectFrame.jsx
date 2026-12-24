@@ -18,7 +18,7 @@ function overlayTheme(host, own) {
 // Snapshot the frame document is built from. It only changes when the pack
 // content/seed changes or the running frame asks for a reload, so size and
 // theme changes reach a live frame by postMessage instead of a full reload.
-function makeBoot({ effect, seed, w, h, avoid, theme, tint }, rev) {
+function makeBoot({ effect, seed, w, h, avoid, theme, tint, still }, rev) {
   return {
     rev,
     html: effect?.html || "",
@@ -31,13 +31,16 @@ function makeBoot({ effect, seed, w, h, avoid, theme, tint }, rev) {
     themeCss: theme.css,
     themeVars: theme.vars,
     tint,
+    still,
   };
 }
 
 // Sandboxed transparent iframe that runs any HTML/CSS/JS profile effect.
 // `themeVars` (keep its identity stable) replaces some of the app's theme
 // colours for this frame alone; `tint` repaints everything in it in one colour.
-export default function CustomEffectFrame({ effect, seed, w, h, avoid, onError, themeVars = null, tint: tintColor = null }) {
+// `still` (ms, fixed) shows the effect stopped at that moment; onStill() is
+// called once it is drawn.
+export default function CustomEffectFrame({ effect, seed, w, h, avoid, onError, themeVars = null, tint: tintColor = null, still = 0, onStill }) {
   const token = `pfx-${useId()}`;
   const frameRef = useRef(null);
   const [hostTheme, setHostTheme] = useState(readHostTheme);
@@ -51,8 +54,9 @@ export default function CustomEffectFrame({ effect, seed, w, h, avoid, onError, 
     return () => document.removeEventListener("visibilitychange", onVis);
   }, []);
 
-  const live = Boolean(visible && effect && w && h);
-  const [boot, setBoot] = useState(() => (live ? makeBoot({ effect, seed, w, h, avoid, theme, tint }, 0) : null));
+  // A still costs nothing while the tab is hidden, so it is not rebuilt for that.
+  const live = Boolean((visible || still) && effect && w && h);
+  const [boot, setBoot] = useState(() => (live ? makeBoot({ effect, seed, w, h, avoid, theme, tint, still }, 0) : null));
 
   // Rebuild only when the pack itself changes (by content, not object identity).
   if (!live) {
@@ -64,13 +68,14 @@ export default function CustomEffectFrame({ effect, seed, w, h, avoid, onError, 
     || boot.js !== (effect.js || "")
     || boot.seed !== String(seed ?? "")
   ) {
-    setBoot(makeBoot({ effect, seed, w, h, avoid, theme, tint }, (boot?.rev ?? -1) + 1));
+    setBoot(makeBoot({ effect, seed, w, h, avoid, theme, tint, still }, (boot?.rev ?? -1) + 1));
   }
 
   const latestRef = useRef(null);
   const bootRef = useRef(boot);
   const sentRef = useRef(null); // what the running frame has; null until pfx-ready
   const onErrorRef = useRef(onError);
+  const onStillRef = useRef(onStill);
 
   const push = () => {
     const win = frameRef.current?.contentWindow;
@@ -86,6 +91,7 @@ export default function CustomEffectFrame({ effect, seed, w, h, avoid, onError, 
   // Hover feed: the shared host listener posts pfx-pointer to this frame once
   // it is ready (see framePointer.js).
   useEffect(() => {
+    if (still) return undefined;
     const entry = {
       token,
       frame: () => frameRef.current,
@@ -95,7 +101,7 @@ export default function CustomEffectFrame({ effect, seed, w, h, avoid, onError, 
     pointerRef.current = entry;
     const off = registerFramePointer(entry);
     return () => { off(); pointerRef.current = null; };
-  }, [token]);
+  }, [token, still]);
 
   useLayoutEffect(() => {
     bootRef.current = boot;
@@ -105,6 +111,7 @@ export default function CustomEffectFrame({ effect, seed, w, h, avoid, onError, 
   useLayoutEffect(() => {
     latestRef.current = { w, h, avoid: normalizeAvoid(avoid), themeCss: theme.css, themeVars: theme.vars, tint };
     onErrorRef.current = onError;
+    onStillRef.current = onStill;
     pushRef.current = push;
   });
 
@@ -131,6 +138,10 @@ export default function CustomEffectFrame({ effect, seed, w, h, avoid, onError, 
       const data = e.data;
       if (data.type === MSG.ERROR) {
         onErrorRef.current?.(data.message);
+        return;
+      }
+      if (data.type === MSG.STILL) {
+        onStillRef.current?.();
         return;
       }
       const current = bootRef.current;

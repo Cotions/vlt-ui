@@ -13,6 +13,7 @@ import { LUMA, isHex, tintTables } from "./theme.js";
 //   frame -> host  { type: "pfx-ready",  token, rev }          after the pack JS ran
 //   frame -> host  { type: "pfx-reload", token, rev, reason }  pack can't take the change live
 //   frame -> host  { type: "pfx-error",  token, message }
+//   frame -> host  { type: "pfx-still",  token }               a still has been drawn
 
 export const MSG = Object.freeze({
   SIZE: "pfx-size",
@@ -22,6 +23,7 @@ export const MSG = Object.freeze({
   READY: "pfx-ready",
   RELOAD: "pfx-reload",
   ERROR: "pfx-error",
+  STILL: "pfx-still",
 });
 
 // Theme CSS custom properties copied from the host document into the sandboxed
@@ -184,6 +186,72 @@ export const FRAME_RUNTIME = String.raw`(function () {
     post({ type: "pfx-reload", rev: INIT.rev, reason: reason });
   }
 
+  // A still: the pack runs on a clock of our own, which is moved on by
+  // INIT.still ms as fast as the pack can draw and then left standing.
+  var realTimeout = setTimeout;
+  function holdClock() {
+    var realNow = performance.now.bind(performance);
+    var start = realNow(), now = start, date = Date.now();
+    var jobs = [], frames = [], lastId = 0;
+    function drop(list) {
+      return function (id) {
+        for (var i = list.length - 1; i >= 0; i--) if (list[i].id === id) list.splice(i, 1);
+      };
+    }
+    function timer(repeats) {
+      return function (fn, wait) {
+        var ms = Math.max(repeats ? 10 : 0, Number(wait) || 0);
+        jobs.push({ id: ++lastId, fn: fn, at: now + ms, every: repeats ? ms : 0, args: [].slice.call(arguments, 2) });
+        return lastId;
+      };
+    }
+    function call(fn, args) {
+      if (typeof fn !== "function") return;
+      try { fn.apply(window, args); } catch (err) { reportError(err); }
+    }
+    performance.now = function () { return now; };
+    Date.now = function () { return Math.round(date + now - start); };
+    window.setTimeout = timer(false);
+    window.setInterval = timer(true);
+    window.clearTimeout = window.clearInterval = drop(jobs);
+    window.requestAnimationFrame = function (fn) { frames.push({ id: ++lastId, fn: fn }); return lastId; };
+    window.cancelAnimationFrame = function (id) {
+      for (var i = 0; i < frames.length; i++) if (frames[i].id === id) frames[i].fn = null;
+    };
+    function step() {
+      now += 1000 / 30;
+      var due = jobs.filter(function (j) { return j.at <= now; }).sort(function (a, b) { return a.at - b.at; });
+      for (var i = 0; i < due.length; i++) {
+        if (jobs.indexOf(due[i]) < 0) continue; // cleared by an earlier one
+        if (due[i].every) due[i].at = now + due[i].every;
+        else jobs.splice(jobs.indexOf(due[i]), 1);
+        call(due[i].fn, due[i].args);
+      }
+      var batch = frames;
+      frames = [];
+      for (var k = 0; k < batch.length; k++) call(batch[k].fn, [now]);
+    }
+    return function advance(ms, done) {
+      var end = now + ms;
+      (function slice() {
+        var began = realNow();
+        while (now < end && realNow() - began < 10) step();
+        if (now < end) realTimeout(slice, 0);
+        else done();
+      })();
+    };
+  }
+  var advance = INIT.still ? holdClock() : null;
+  function settle(ms) {
+    advance(ms, function () {
+      var list = document.getAnimations ? document.getAnimations() : [];
+      for (var i = 0; i < list.length; i++) {
+        try { list[i].pause(); list[i].currentTime = INIT.still; } catch (_) {}
+      }
+      post({ type: "pfx-still" });
+    });
+  }
+
   function prefersReducedMotion() {
     return !!(window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches);
   }
@@ -199,7 +267,7 @@ export const FRAME_RUNTIME = String.raw`(function () {
     (function check() {
       // Give up after about 2s: a frame that is never shown never gets styles.
       if (styled() || tries++ >= 500) fn();
-      else setTimeout(check, 4);
+      else realTimeout(check, 4);
     })();
   }
 
@@ -233,11 +301,13 @@ export const FRAME_RUNTIME = String.raw`(function () {
       ctx.avoid = d.avoid || null;
       if (resizeHandlers.length) emit(resizeHandlers, { w: ctx.w, h: ctx.h, avoid: ctx.avoid });
       else if (INIT.script) askReload("size");
+      if (advance) settle(70); // draws what the handler asked for
     } else if (d.type === "pfx-theme") {
       var el = document.getElementById("pfx-theme");
       if (el) el.textContent = ":root { " + String(d.css || "") + " }";
       if (themeHandlers.length) emit(themeHandlers, { vars: d.vars || {} });
       else if (INIT.script) askReload("theme");
+      if (advance) settle(70);
     } else if (d.type === "pfx-tint") {
       // Painted over the pack's output, so the pack needs no handler or reload.
       var tint = document.getElementById("pfx-tint");
@@ -263,7 +333,11 @@ export const FRAME_RUNTIME = String.raw`(function () {
 
   var loaded = document.readyState !== "loading";
   var ran = true; // false while a pack script waits to start
-  function ready() { if (loaded && ran) post({ type: "pfx-ready", rev: INIT.rev }); }
+  function ready() {
+    if (!loaded || !ran) return;
+    post({ type: "pfx-ready", rev: INIT.rev });
+    if (advance) settle(INIT.still);
+  }
 
   window.__pfxRun = function (fn) {
     window.__pfxRun = null;
@@ -283,7 +357,8 @@ export const FRAME_RUNTIME = String.raw`(function () {
 // The pack script runs in its own function scope (so it may `return` early and
 // declare names like `onResize` freely) and in its own <script> element (so a
 // syntax error in it is reported instead of killing the runtime).
-export function buildSrcDoc({ html, css, js, w, h, avoid, seed, themeCss, tint, token, rev = 0 }) {
+// `still` (ms) shows the pack stopped at that moment instead of playing.
+export function buildSrcDoc({ html, css, js, w, h, avoid, seed, themeCss, tint, token, rev = 0, still = 0 }) {
   const safeCss = escapeCloseTag(css, "style");
   const safeJs = escapeCloseTag(js, "script");
   const init = {
@@ -294,6 +369,7 @@ export function buildSrcDoc({ html, css, js, w, h, avoid, seed, themeCss, tint, 
     token,
     rev,
     script: packHasScript({ html, js }),
+    ...(still ? { still } : {}),
   };
   // JSON in a non-executed <script>; escape "<" so no value can close the tag.
   const initJson = JSON.stringify(init).replace(/</g, "\\u003c");

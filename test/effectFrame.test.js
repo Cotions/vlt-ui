@@ -103,8 +103,8 @@ test("buildSrcDoc omits the pack script element for CSS-only packs", () => {
 
 // --- In-frame runtime, run against a tiny fake DOM --------------------------
 
-function bootFrame(pack, { w = 300, h = 120, avoid = null, rev = 0, styled = true } = {}) {
-  const doc = buildSrcDoc({ ...pack, w, h, avoid, seed: "Nova", themeCss: "--glow: #fff;", token: TOKEN, rev });
+function bootFrame(pack, { w = 300, h = 120, avoid = null, rev = 0, styled = true, still = 0 } = {}) {
+  const doc = buildSrcDoc({ ...pack, w, h, avoid, seed: "Nova", themeCss: "--glow: #fff;", token: TOKEN, rev, still });
   const initJson = doc.match(/<script type="application\/json" id="pfx-init">(.*?)<\/script>/)[1];
   const userScript = (doc.match(/<script>\n(window\.__pfxRun[\s\S]*?)<\/script>/) || [])[1];
 
@@ -132,7 +132,7 @@ function bootFrame(pack, { w = 300, h = 120, avoid = null, rev = 0, styled = tru
     getElementById: id => els[id] || null,
     addEventListener: (type, fn) => { (docListeners[type] ||= []).push(fn); },
   };
-  const context = vm.createContext({ window, document, setTimeout: fn => timers.push(fn) });
+  const context = vm.createContext({ window, document, performance: { now: () => 0 }, setTimeout: fn => timers.push(fn) });
   const fire = (type, event) => (listeners[type] || []).forEach(fn => fn(event));
   // Mirror the browser: a SyntaxError in one <script> doesn't stop the others.
   const run = src => {
@@ -324,4 +324,30 @@ test("runtime: a canvas emptied by a GPU reset asks for one reload", () => {
   f.fireDocument("contextrestored");
   f.fireDocument("contextrestored");
   assert.deepEqual(f.types(), ["pfx-ready", "pfx-reload"]);
+});
+
+test("runtime: a still runs the pack up to its moment at once, then stops", () => {
+  const js = `
+    window.ticks = 0; window.beats = 0; window.once = 0; window.dropped = 0;
+    (function draw(t) { window.last = t; window.ticks++; window.requestAnimationFrame(draw); })(0);
+    var beat = window.setInterval(function () { if (++window.beats === 3) window.clearInterval(beat); }, 100);
+    window.setTimeout(function (n) { window.once += n; }, 500, 7);
+    window.clearTimeout(window.setTimeout(function () { window.dropped = 1; }, 10));
+    window.cancelAnimationFrame(window.requestAnimationFrame(function () { window.dropped = 2; }));
+    ctx.onTheme(function () { window.themed = window.ticks; });`;
+  const f = bootFrame({ js }, { still: 3000 });
+  assert.deepEqual(f.types(), [MSG.READY, MSG.STILL]);
+  assert.ok(f.window.last >= 2999 && f.window.last < 3040, String(f.window.last));
+  assert.ok(f.window.ticks > 80 && f.window.ticks < 100, String(f.window.ticks));
+  assert.deepEqual([f.window.beats, f.window.once, f.window.dropped], [3, 7, 0]);
+
+  // Standing still, but a new theme is drawn.
+  f.send({ type: MSG.THEME, token: TOKEN, css: "--glow: #000;", vars: {} });
+  assert.ok(f.window.ticks > f.window.themed);
+  assert.deepEqual(f.types(), [MSG.READY, MSG.STILL, MSG.STILL]);
+});
+
+test("runtime: a still reports a pack that throws while it is moved on, and finishes", () => {
+  const f = bootFrame({ js: "window.requestAnimationFrame(function () { throw new Error('boom'); });" }, { still: 300 });
+  assert.deepEqual(f.types(), [MSG.READY, MSG.ERROR, MSG.STILL]);
 });

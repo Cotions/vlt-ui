@@ -230,6 +230,22 @@ function resolveHttpUrl(rawUrl, baseUrl) {
   }
 }
 
+// Short fingerprint of a pack's JSON (cyrb53). A bank lists it as an entry's
+// `hash`, so apps can tell which packs changed. Not a security check.
+export function packHash(raw) {
+  const text = JSON.stringify(raw) ?? "";
+  let a = 0xdeadbeef;
+  let b = 0x41c6ce57;
+  for (let i = 0; i < text.length; i++) {
+    const c = text.charCodeAt(i);
+    a = Math.imul(a ^ c, 2654435761);
+    b = Math.imul(b ^ c, 1597334677);
+  }
+  a = Math.imul(a ^ (a >>> 16), 2246822507) ^ Math.imul(b ^ (b >>> 13), 3266489909);
+  b = Math.imul(b ^ (b >>> 16), 2246822507) ^ Math.imul(a ^ (a >>> 13), 3266489909);
+  return (4294967296 * (2097151 & b) + (a >>> 0)).toString(16).padStart(14, "0");
+}
+
 export function validateManifest(raw, baseUrl = "") {
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
     return { ok: false, error: "Manifest must be a JSON object." };
@@ -262,6 +278,7 @@ export function validateManifest(raw, baseUrl = "") {
       version: cleanStr(item.version, 32),
       tags: cleanTags(item.tags),
       url,
+      hash: /^[0-9a-f]{14}$/.test(item.hash) ? item.hash : "",
       pack: inline?.ok ? inline.pack : null,
       preview: item.preview ? resolveHttpUrl(item.preview, baseUrl) : null,
     });
@@ -273,6 +290,8 @@ export function validateManifest(raw, baseUrl = "") {
       schema: BANK_SCHEMA,
       name: cleanStr(raw.name, 64) || "Style Bank",
       description: cleanStr(raw.description, 200),
+      // One file with every pack in it, { packs: [...] }, for a first download.
+      packsUrl: raw.packsUrl ? resolveHttpUrl(raw.packsUrl, baseUrl) : null,
       packs,
     },
   };

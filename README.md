@@ -7,7 +7,7 @@ Shared UI components, live effects runtime, colour theme engine, rating utilitie
 Needs React 18 or 19 and a bundler that compiles JSX from `node_modules`. Vite with `@vitejs/plugin-react` does this as is.
 
 ```bash
-npm install github:Cotions/vlt-ui#v0.3.0
+npm install github:Cotions/vlt-ui#v0.4.0
 ```
 
 ```jsx
@@ -118,6 +118,17 @@ configureProfileEffects({
 `installPack(pack, { collisionMode })` from `vlt-ui/pack/install` does the same without the window and returns what it saved as `{ theme?, background?, profileEffect? }`.
 
 The saved banks are kept under `vlt:pack-bank-urls` and the open one under `vlt:pack-bank-url`; pass `bankStorageKey` to change both.
+
+#### Banks kept on the user's computer
+
+A bank can be downloaded once and kept (in IndexedDB). It needs two things in its `manifest.json`: a `hash` on every entry, `packHash(pack)` from `vlt-ui/pack`, and `packsUrl`, the address of one file with every pack in it (`{ "packs": [...] }`). Then:
+
+- The first visit downloads the manifest and that one file.
+- Later visits download the manifest, and only the packs whose `hash` is new. With more than 10 new ones they take the single file again.
+- **Sync** does the same check while the bank is open, and says what it found.
+- Without a connection the kept copy is shown.
+
+A bank without these still works: each pack is downloaded when its card is hovered or opened.
 
 ### One creator's own colour
 

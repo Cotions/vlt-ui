@@ -4,6 +4,7 @@ import Icon from "./Icon.jsx";
 import CustomEffectFrame from "./CustomEffectFrame.jsx";
 import PackCardPreview from "./PackCardPreview.jsx";
 import PackUsePanel from "./PackUsePanel.jsx";
+import { bankNews, collectPacks, deleteBankCopy, readBankCopy, writeBankCopy } from "../lib/bankStore.js";
 import { installPack } from "../lib/packInstall.js";
 import {
   bankLabel, getLastBankUrl, getSavedBanks, removeBank, saveBank, setLastBankUrl,
@@ -156,6 +157,14 @@ function hasPresetThemeCollision(pack) {
 
 const HOVER_DELAY = 350;
 
+const COPY_LABELS = { saving: "saving them here…", saved: "saved on this computer", offline: "offline, saved copy" };
+
+async function fetchJson(url, cache = "default") {
+  const res = await fetch(url, { cache });
+  if (!res.ok) throw new Error(`HTTP ${res.status}`);
+  return res.json();
+}
+
 function bundleTheme(pack) {
   return pack?.kind === "bundle" ? pack.payload.theme : null;
 }
@@ -199,6 +208,10 @@ export default function PackImportModal({
   const [tab, setTab] = useState(() => (currentUrl ? "bank" : "file"));
   const [bankLoading, setBankLoading] = useState(() => Boolean(currentUrl));
   const [bankManifest, setBankManifest] = useState(null);
+  // Whether the bank's packs are on this computer: "saving", "saved", "offline" or null.
+  const [bankCopy, setBankCopy] = useState(null);
+  // What the last check of the bank found: "3 new styles", "Up to date", or null.
+  const [bankNote, setBankNote] = useState(null);
   const [bankFilter, setBankFilter] = useState("all");
   const [bankSearch, setBankSearch] = useState("");
   const [loadingEntryId, setLoadingEntryId] = useState(null);
@@ -209,6 +222,8 @@ export default function PackImportModal({
   const scrollRef = useRef(null);
   const browseScrollRef = useRef(0);
   const packCacheRef = useRef(new Map());
+  // The bank's packs kept on this computer, { [hash]: raw pack }, once ready.
+  const bankPacksRef = useRef(Promise.resolve({}));
   const openSeqRef = useRef(0);
   const bankSeqRef = useRef(0);
   const hoverRef = useRef({ id: null, timer: 0 });
@@ -332,46 +347,81 @@ export default function PackImportModal({
     reader.readAsText(file);
   }
 
-  // State updates only after the first await, so this is safe to start from
-  // the mount effect below. Resolves to true when the bank loaded.
-  async function fetchManifest(url) {
+  function showBank(manifest) {
+    packCacheRef.current.clear();
+    setBankManifest(manifest);
+  }
+
+  // Shows the copy kept on this computer at once, then asks the bank for its list
+  // and downloads the packs that are new or changed. State updates only after the
+  // first await, so this is safe to start from the mount effect below. Resolves
+  // to true when the bank is on screen. `shown` is the manifest on screen when the
+  // user asked for a sync: that one skips the browser's cache and always reports.
+  async function fetchManifest(url, shown = null) {
+    const get = shown ? address => fetchJson(address, "no-cache") : address => fetchJson(address);
     const seq = ++bankSeqRef.current;
+    const current = () => seq === bankSeqRef.current;
+    const saved = await readBankCopy(url);
+    if (!current()) return false; // another bank was picked meanwhile
+    const kept = saved ? validateManifest(saved.manifest, url) : null;
+    if (kept?.ok) {
+      bankPacksRef.current = Promise.resolve(saved.packs);
+      showBank(kept.manifest);
+      setCurrentUrl(url);
+    }
+
+    let raw = null;
     let manifest = null;
     let problem = null;
     try {
-      const res = await fetch(url);
-      if (!res.ok) throw new Error(`HTTP ${res.status}`);
-      const validated = validateManifest(await res.json(), url);
+      raw = await get(url);
+      const validated = validateManifest(raw, url);
       if (validated.ok) manifest = validated.manifest;
       else problem = validated.error;
     } catch (err) {
       problem = `Could not load bank manifest: ${err.message}`;
     }
-    if (seq !== bankSeqRef.current) return false; // another bank was picked meanwhile
+    if (!current()) return false;
     setBankLoading(false);
     if (!manifest) {
       // A bank already on screen stays: a bad address or a dropped connection
       // should not empty the page.
-      setError(problem);
-      return false;
+      if (shown) setBankNote("Sync failed");
+      if (kept?.ok) setBankCopy("offline");
+      else setError(problem);
+      return Boolean(kept?.ok);
     }
-    setBankManifest(manifest);
-    packCacheRef.current.clear();
+    const changed = !kept?.ok || JSON.stringify(raw) !== JSON.stringify(saved.manifest);
+    if (changed) showBank(manifest);
+    const before = shown || (kept?.ok ? kept.manifest : null);
+    setBankNote((before && bankNews(before, manifest)) || (shown ? "Up to date" : null));
     setCurrentUrl(url);
     setLastBankUrl(bankStorageKey, url);
     setBanks(saveBank(bankStorageKey, { url, name: manifest.name }));
+
+    if (manifest.packsUrl && manifest.packs.some(p => p.hash && !saved?.packs[p.hash])) setBankCopy("saving");
+    const collecting = collectPacks(manifest, saved?.packs, get);
+    bankPacksRef.current = collecting.then(c => c.packs);
+    collecting.then(async ({ packs, complete }) => {
+      const had = saved?.packs || {};
+      const same = !changed && Object.keys(packs).every(h => had[h]);
+      const stored = current() && (same || await writeBankCopy(url, { manifest: raw, packs }));
+      if (current()) setBankCopy(stored && complete ? "saved" : null);
+    });
     return true;
   }
 
   // Show another bank (or the same one again), from the top.
-  function loadBank(url) {
+  function loadBank(url, shown = null) {
     stopPlaying();
     openSeqRef.current += 1;
     browseScrollRef.current = 0;
     setPackEntryId(null);
     setError(null);
+    setBankCopy(null);
+    setBankNote(null);
     setBankLoading(true);
-    return fetchManifest(url);
+    return fetchManifest(url, shown);
   }
 
   async function addBank(e) {
@@ -405,6 +455,7 @@ export default function PackImportModal({
 
   function forgetBank(url) {
     const rest = removeBank(bankStorageKey, url);
+    deleteBankCopy(url);
     setBanks(rest);
     if (url !== currentUrl) return;
     if (rest.length) {
@@ -416,27 +467,28 @@ export default function PackImportModal({
     setLastBankUrl(bankStorageKey, "");
     setCurrentUrl("");
     setBankManifest(null);
+    setBankNote(null);
     setBankLoading(false);
     setError(null);
   }
 
   // Reload the remembered bank on open so the grid is ready without a click.
   useEffect(() => {
-    // fetchManifest only sets state after awaiting the network.
+    // fetchManifest only sets state after its first await.
     // eslint-disable-next-line react-hooks/set-state-in-effect
     if (currentUrl) fetchManifest(currentUrl);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  // The entry's pack, downloaded once per bank visit. Throws when it can't be had.
+  // The entry's pack: from this computer when kept, otherwise downloaded once per
+  // bank visit. Throws when it can't be had.
   async function fetchEntryPack(entry) {
     const cached = entry.pack || packCacheRef.current.get(entry.id);
     if (cached) return cached;
     if (!entry.url) throw new Error("the bank gives no download address");
     const bankSeq = bankSeqRef.current;
-    const res = await fetch(entry.url);
-    if (!res.ok) throw new Error(`HTTP ${res.status}`);
-    const validated = validatePack(await res.json());
+    const kept = entry.hash ? (await bankPacksRef.current)[entry.hash] : null;
+    const validated = validatePack(kept || await fetchJson(entry.url));
     if (!validated.ok) throw new Error(validated.error);
     if (bankSeq === bankSeqRef.current) packCacheRef.current.set(entry.id, validated.pack);
     return validated.pack;
@@ -779,9 +831,11 @@ export default function PackImportModal({
                 {!addingBank && (
                   <button type="button" className="btn-ghost pack-bank-add" onClick={() => { setAddingBank(true); setError(null); }}>+ Add a bank</button>
                 )}
-                <button type="button" className="icon-btn-sm pack-bank-reload" disabled={bankLoading || !currentUrl} onClick={() => loadBank(currentUrl)} title="Check this bank for new styles" aria-label="Reload this bank">
-                  <Icon name="refresh" size={14} />
+                <button type="button" className="btn-ghost pack-bank-sync" disabled={bankLoading || !currentUrl} onClick={() => loadBank(currentUrl, bankManifest)} title="Check this bank for new styles">
+                  <Icon name="refresh" size={13} />
+                  {bankLoading ? "Syncing…" : "Sync"}
                 </button>
+                <span className="pack-bank-note" role="status">{bankNote}</span>
               </div>
             )}
 
@@ -831,7 +885,7 @@ export default function PackImportModal({
                     onChange={e => setBankSearch(e.target.value)}
                     aria-label="Filter bank packs"
                   />
-                  <span className="pack-bank-count">{bankCount}</span>
+                  <span className="pack-bank-count" role="status">{bankCount}{bankCopy && ` · ${COPY_LABELS[bankCopy]}`}</span>
                 </div>
 
                 {filteredBankPacks.length === 0 ? (

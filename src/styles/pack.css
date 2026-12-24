@@ -396,7 +396,10 @@
 .pack-bank-forget:hover { color: var(--text); }
 .pack-bank-pick:focus-visible, .pack-bank-forget:focus-visible { outline: 2px solid var(--glow); outline-offset: -2px; border-radius: 7px; }
 .pack-bank-add { font-size: var(--fs-sm); }
-.pack-bank-reload { margin-left: auto; }
+.pack-bank-sync { margin-left: auto; border: 1px solid var(--border); border-radius: 8px; }
+.pack-bank-sync:disabled { opacity: 0.6; cursor: default; }
+.pack-bank-note { font-size: 12px; color: var(--muted); white-space: nowrap; }
+.pack-bank-note:empty { display: none; }
 .pack-preview-colors { display: flex; align-items: center; gap: 6px; font-size: 12px; color: var(--muted); }
 .pack-preview-colors span { margin-right: 4px; }
 

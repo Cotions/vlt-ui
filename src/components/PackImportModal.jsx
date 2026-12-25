@@ -14,7 +14,7 @@ import { themeColors } from "../lib/theme.js";
 import { useElementWidth } from "../lib/useElementWidth.js";
 import { useHoverPlay } from "../lib/useHoverPlay.js";
 import {
-  isPresetThemeId, validateManifest, validatePack,
+  isPresetThemeId, packVariant, validateManifest, validatePack,
 } from "../lib/vltPack.js";
 
 const KIND_LABELS = {
@@ -188,7 +188,9 @@ export default function PackImportModal({
   bankStorageKey = "vlt:pack-bank-url",
 }) {
   const [rawJson, setRawJson] = useState("");
-  const [pack, setPack] = useState(null);
+  const [openPack, setOpenPack] = useState(null);
+  // Which of its looks is picked; null is the first.
+  const [lookId, setLookId] = useState(null);
   // Bank entry the open pack came from (null when it came from a file / JSON).
   const [packEntryId, setPackEntryId] = useState(null);
   const [error, setError] = useState(null);
@@ -226,6 +228,9 @@ export default function PackImportModal({
   const openSeqRef = useRef(0);
   const bankSeqRef = useRef(0);
 
+  // The picked look, as a pack of its own: everything below shows and installs this.
+  const pack = useMemo(() => openPack && packVariant(openPack, lookId), [openPack, lookId]);
+  const looks = openPack?.variants || [];
   const collisions = useMemo(() => findCollisions(pack, existingIds), [pack, existingIds]);
   const updating = collisions.length > 0 && collisionMode === "overwrite";
   const presetThemeHit = useMemo(() => hasPresetThemeCollision(pack), [pack]);
@@ -241,6 +246,7 @@ export default function PackImportModal({
         || p.hint.toLowerCase().includes(q)
         || p.author.toLowerCase().includes(q)
         || p.tags.some(t => t.includes(q))
+        || p.variants.some(v => v.toLowerCase().includes(q))
       );
     });
   }, [bankManifest, bankFilter, bankSearch]);
@@ -260,7 +266,7 @@ export default function PackImportModal({
 
   function closeDetail() {
     openSeqRef.current += 1;
-    setPack(null);
+    setOpenPack(null);
     setInstalled(null);
     setPreviewErr(null);
     setError(null);
@@ -275,7 +281,7 @@ export default function PackImportModal({
       e.stopImmediatePropagation();
       if (!pack) { onClose(); return; }
       openSeqRef.current += 1;
-      setPack(null);
+      setOpenPack(null);
       setInstalled(null);
       setPreviewErr(null);
       setError(null);
@@ -303,16 +309,27 @@ export default function PackImportModal({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [detailOpen]);
   useLayoutEffect(() => {
-    if (pack && scrollRef.current) scrollRef.current.scrollTop = 0;
-  }, [pack]);
+    if (openPack && scrollRef.current) scrollRef.current.scrollTop = 0;
+  }, [openPack]);
 
   function showPack(next, entryId) {
     if (!pack && scrollRef.current) browseScrollRef.current = scrollRef.current.scrollTop;
     stopPlaying();
     setInstalled(null);
     setCollisionMode("overwrite");
-    setPack(next);
+    setOpenPack(next);
+    setLookId(null);
     setPackEntryId(entryId);
+  }
+
+  // Each look installs by itself, so what was said about the last one is cleared.
+  function pickLook(id) {
+    openSeqRef.current += 1;
+    setPreviewErr(null);
+    setError(null);
+    setInstalled(null);
+    setCollisionMode("overwrite");
+    setLookId(id);
   }
 
   function loadPackJson(text) {
@@ -624,6 +641,18 @@ export default function PackImportModal({
 
               <div className="pack-detail">
                 <div className="pack-detail-main">
+                  {looks.length > 0 && (
+                    <div className="pack-looks" role="group" aria-label="Looks of this style">
+                      {looks.map((v, i) => {
+                        const on = lookId ? v.id === lookId : i === 0;
+                        return (
+                          <button key={v.id} type="button" className={`pack-look${on ? " active" : ""}`} aria-pressed={on} title={v.hint || undefined} onClick={() => { if (!on) pickLook(v.id); }}>
+                            {v.name}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  )}
                   {theme && (
                     <div className="pack-preview-colors" role="group" aria-label="Preview colors">
                       <span>Preview in</span>
@@ -742,7 +771,7 @@ export default function PackImportModal({
                       <p className="pack-note">
                         {updating
                           ? "This replaces the one you have, with any changes you made to it, wherever you use it. Nothing else changes."
-                          : "This only adds it to your styles. You choose where to use it next."}
+                          : `This only adds ${looks.length > 0 ? "this look" : "it"} to your styles. You choose where to use it next.`}
                       </p>
 
                       <div className="modal-actions pack-detail-actions">
@@ -904,6 +933,9 @@ export default function PackImportModal({
                         <div className="pack-bank-item-head">
                           <span className="pack-kind-badge">{KIND_LABELS[entry.kind]}</span>
                           {entry.version && <span className="pack-version">v{entry.version}</span>}
+                          {entry.variants.length > 1 && (
+                            <span className="pack-look-count" title={entry.variants.join(", ")}>{entry.variants.length} looks</span>
+                          )}
                         </div>
                         <span className="pack-bank-item-name">{entry.name}</span>
                         {entry.hint && <div className="pack-bank-item-hint">{entry.hint}</div>}

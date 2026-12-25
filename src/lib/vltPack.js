@@ -11,6 +11,8 @@ export const MAX_CODE_LEN = 200_000;
 export const MAX_NAME_LEN = 40;
 export const MAX_THEME_NAME_LEN = 32;
 export const MAX_HINT_LEN = 120;
+export const MAX_VARIANTS = 12;
+export const MAX_VARIANT_NAME_LEN = 20;
 export const ID_RE = /^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/;
 
 const PRESET_IDS = new Set(PRESETS.map(p => p.id));
@@ -149,7 +151,114 @@ function validateBundleThemeItem(raw) {
   };
 }
 
+// --- Variants: several looks of one style (day, night, rain, ...) in one pack ---
+//
+// `variants` is [{ id, name, hint?, payload? }]. The first one is the pack exactly
+// as it is, so an app that knows nothing about variants still shows that look. Each
+// other one lists in `payload` only what differs, field by field within each part
+// (null removes a field).
+
+const BUNDLE_PARTS = ["theme", "background", "profileEffect"];
+
+// "Quiet Bay" + "Night" as "Quiet Bay · Night", shortening the first part to fit.
+function variantName(name, variant, maxLen) {
+  const suffix = ` · ${variant.name}`;
+  return `${name.slice(0, maxLen - suffix.length).trimEnd()}${suffix}`;
+}
+
+function variantId(id, variant) {
+  return `${id.slice(0, 63 - variant.id.length)}-${variant.id}`;
+}
+
+// The look's code learns which one it is from a constant at its top. The first
+// look has none, so packs read it as: typeof VARIANT === "string" ? VARIANT : "day".
+function variantPart(base, changes, variant) {
+  const out = Object.fromEntries(Object.entries({ ...base, ...changes }).filter(([, v]) => v != null));
+  if (typeof out.js === "string" && out.js.trim()) out.js = `const VARIANT = ${JSON.stringify(variant.id)};\n${out.js}`;
+  return out;
+}
+
+// One look of a pack, as a pack of its own with nothing left to choose. Its parts
+// get their own ids and names, so several looks can be installed side by side.
+// An unknown or missing `id` gives the first look.
+export function packVariant(pack, id) {
+  const at = pack.variants ? pack.variants.findIndex(v => v.id === id) : -1;
+  if (at < 1) return pack;
+  const variant = pack.variants[at];
+  const changes = variant.payload || {};
+  const payload = {};
+  if (pack.kind === "bundle") {
+    for (const part of BUNDLE_PARTS) {
+      const base = pack.payload[part];
+      if (!base && !changes[part]) continue;
+      const own = { id: `${pack.id}-${part}`.slice(0, 64), name: pack.name, ...base };
+      payload[part] = {
+        ...variantPart(own, changes[part], variant),
+        id: variantId(own.id, variant),
+        // A look may name its own theme or scene; otherwise the look's name is added.
+        name: changes[part]?.name || variantName(own.name, variant, part === "theme" ? MAX_THEME_NAME_LEN : MAX_NAME_LEN),
+      };
+    }
+  } else {
+    Object.assign(payload, variantPart(pack.payload, changes, variant));
+  }
+  const look = {
+    ...pack,
+    id: variantId(pack.id, variant),
+    name: variantName(pack.name, variant, pack.kind === "theme" ? MAX_THEME_NAME_LEN : MAX_NAME_LEN),
+    hint: variant.hint || pack.hint,
+    payload,
+  };
+  delete look.variants;
+  return look;
+}
+
+function validateVariants(raw, pack) {
+  if (!Array.isArray(raw) || raw.length < 2 || raw.length > MAX_VARIANTS) {
+    return { ok: false, error: `Variants must be a list of 2 to ${MAX_VARIANTS} looks.` };
+  }
+  const seen = new Set();
+  const variants = [];
+  for (const [i, item] of raw.entries()) {
+    const id = cleanStr(item?.id, 64);
+    if (!/^[a-z0-9][a-z0-9-]{0,19}$/.test(id) || seen.has(id)) {
+      return { ok: false, error: `Variant ${i + 1} has an invalid or repeated id "${item?.id ?? ""}".` };
+    }
+    seen.add(id);
+    const name = cleanStr(item.name, MAX_VARIANT_NAME_LEN);
+    if (!name) return { ok: false, error: `Variant "${id}" is missing a name.` };
+    const variant = { id, name, hint: cleanStr(item.hint, MAX_HINT_LEN) };
+    if (i === 0) {
+      if (item.payload != null) {
+        return { ok: false, error: `Variant "${id}" is the first, so it is the pack itself and cannot have a payload.` };
+      }
+    } else {
+      const changes = item.payload ?? {};
+      const parts = pack.kind === "bundle" ? Object.values(changes) : [changes];
+      if ([changes, ...parts].some(c => !c || typeof c !== "object" || Array.isArray(c))) {
+        return { ok: false, error: `Variant "${id}" payload must be an object.` };
+      }
+      variant.payload = changes;
+    }
+    variants.push(variant);
+  }
+  // Each look has to be a sound pack by itself.
+  for (const variant of variants.slice(1)) {
+    const res = validatePack(packVariant({ ...pack, variants }, variant.id));
+    if (!res.ok) return { ok: false, error: `Variant "${variant.id}": ${res.error}` };
+  }
+  return { ok: true, value: variants };
+}
+
 export function validatePack(raw) {
+  const res = validateLook(raw);
+  if (!res.ok || raw.variants == null) return res;
+  const variants = validateVariants(raw.variants, res.pack);
+  if (!variants.ok) return variants;
+  return { ok: true, pack: { ...res.pack, variants: variants.value } };
+}
+
+function validateLook(raw) {
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
     return { ok: false, error: "Pack must be a JSON object." };
   }
@@ -277,6 +386,10 @@ export function validateManifest(raw, baseUrl = "") {
       author: cleanStr(item.author, 64),
       version: cleanStr(item.version, 32),
       tags: cleanTags(item.tags),
+      // The names of the looks to choose from, for the card. Empty when it has one.
+      variants: Array.isArray(item.variants)
+        ? item.variants.map(v => cleanStr(v, MAX_VARIANT_NAME_LEN)).filter(Boolean).slice(0, MAX_VARIANTS)
+        : [],
       url,
       hash: /^[0-9a-f]{14}$/.test(item.hash) ? item.hash : "",
       pack: inline?.ok ? inline.pack : null,

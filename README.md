@@ -7,7 +7,7 @@ Shared UI components, live effects runtime, colour theme engine, rating utilitie
 Needs React 18 or 19 and a bundler that compiles JSX from `node_modules`. Vite with `@vitejs/plugin-react` does this as is.
 
 ```bash
-npm install github:Cotions/vlt-ui#v0.5.0
+npm install github:Cotions/vlt-ui#v0.6.0
 ```
 
 ```jsx
@@ -130,6 +130,19 @@ A bank can be downloaded once and kept (in IndexedDB). It needs two things in it
 - Every card shows a picture of its pack, made from the kept copy.
 
 A bank without these still works: each pack is downloaded when its card is hovered or opened, and has no picture until then unless its entry lists a `preview` image.
+
+#### Several looks in one pack
+
+A pack can hold variations of one style (day, night, rain, ...). They share one card in the bank, and its page has a button for each. Add `variants` next to `payload`:
+
+```json
+"variants": [
+  { "id": "day", "name": "Day" },
+  { "id": "night", "name": "Night", "payload": { "theme": { "base": "#5b6fb5" } } }
+]
+```
+
+The first is the pack as it is, so older versions show that one. Each other look lists only what differs, and its code starts with `const VARIANT = "<id>";`. `packVariant(pack, id)` from `vlt-ui/pack` returns one look as a normal pack, which installs next to the others. In a bank's manifest, `"variants": ["Day", "Night"]` on the entry puts "2 looks" on its card.
 
 ### One creator's style
 

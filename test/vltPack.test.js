@@ -6,7 +6,7 @@ import {
   BANK_SCHEMA, PACK_SCHEMA, MAX_CODE_LEN,
   validatePack, validateManifest,
   exportEffectPack, exportThemePack, exportBundlePack,
-  resolveUniqueId, slugifyId,
+  packVariant, resolveUniqueId, slugifyId,
 } from "../src/lib/vltPack.js";
 
 test("validates and round-trips profile-effect and background packs", () => {
@@ -100,4 +100,96 @@ test("resolveUniqueId and slugifyId keep IDs valid and collision-free", () => {
   const bumped = resolveUniqueId(longId, [longId]);
   assert.ok(bumped.length <= 64);
   assert.ok(bumped.endsWith("-2"));
+});
+
+const looks = () => ({
+  schema: PACK_SCHEMA, id: "bay", kind: "bundle", name: "Quiet Bay",
+  payload: {
+    theme: { id: "bay-theme", name: "Quiet Bay", base: "#aabbcc", glow: "#ffeedd" },
+    background: { id: "bay-bg", name: "Quiet Bay", css: "a{}", js: "draw();" },
+    profileEffect: { id: "bay-fx", name: "Quiet Bay", css: "b{}" },
+  },
+  variants: [
+    { id: "day", name: "Day" },
+    { id: "night", name: "Night", hint: "After dark", payload: { theme: { base: "#112233", glow: null }, background: { css: "c{}" } } },
+    { id: "rain", name: "Rain" },
+  ],
+});
+
+test("a variant is a sound pack of its own, changed only where it says so", () => {
+  const res = validatePack(looks());
+  assert.equal(res.ok, true, res.error);
+  const night = packVariant(res.pack, "night");
+  assert.equal(night.id, "bay-night");
+  assert.equal(night.name, "Quiet Bay · Night");
+  assert.equal(night.hint, "After dark");
+  assert.equal(night.variants, undefined);
+  assert.deepEqual(night.payload.background, {
+    id: "bay-bg-night", name: "Quiet Bay · Night", hint: "", html: "", css: "c{}", js: 'const VARIANT = "night";\ndraw();',
+  });
+  assert.equal(night.payload.profileEffect.css, "b{}");
+  assert.equal(night.payload.profileEffect.js, "");
+  const clean = validatePack(night);
+  assert.equal(clean.ok, true);
+  assert.deepEqual(clean.pack.payload.theme, { id: "bay-theme-night", name: "Quiet Bay · Night", base: "#112233" });
+});
+
+test("the first look is the pack as it is, also for an unknown id", () => {
+  const { pack } = validatePack(looks());
+  for (const id of ["day", "nope", null, undefined]) assert.equal(packVariant(pack, id), pack);
+  assert.equal(pack.payload.background.js, "draw();");
+  const plain = looks();
+  delete plain.variants;
+  assert.equal(packVariant(validatePack(plain).pack, "night").id, "bay");
+});
+
+test("long names and ids still fit with a variant's added", () => {
+  const raw = looks();
+  raw.name = "N".repeat(40);
+  raw.id = raw.payload.theme.id = "i".repeat(64);
+  raw.payload.theme.name = "T".repeat(32);
+  const night = packVariant(validatePack(raw).pack, "night");
+  assert.equal(night.name.length, 40);
+  assert.equal(night.payload.theme.name.length, 32);
+  assert.ok(night.payload.theme.name.endsWith(" · Night"));
+  assert.equal(night.id.length, 64);
+  assert.ok(night.id.endsWith("-night"));
+});
+
+test("rejects variants that are malformed or break the pack", () => {
+  const bad = change => { const raw = looks(); change(raw.variants, raw); return validatePack(raw).ok; };
+  assert.equal(bad(v => { v.length = 1; }), false);
+  assert.equal(bad(v => { v[1].id = "day"; }), false);
+  assert.equal(bad(v => { v[1].id = "No Good"; }), false);
+  assert.equal(bad(v => { v[1].name = ""; }), false);
+  assert.equal(bad(v => { v[0].payload = {}; }), false);
+  assert.equal(bad(v => { v[1].payload.theme.base = "red"; }), false);
+  assert.equal(bad(v => { v[1].payload.theme = "red"; }), false);
+  assert.equal(bad(v => { v[1] = null; }), false);
+  assert.equal(bad((v, raw) => { raw.variants = "day"; }), false);
+});
+
+test("a background pack can have variants too", () => {
+  const { pack } = validatePack({
+    schema: PACK_SCHEMA, id: "hill", kind: "background", name: "Hill", payload: { js: "go();" },
+    variants: [{ id: "day", name: "Day" }, { id: "fog", name: "Fog", payload: { css: "x{}" } }],
+  });
+  assert.deepEqual(packVariant(pack, "fog").payload, { html: "", css: "x{}", js: 'const VARIANT = "fog";\ngo();' });
+});
+
+test("a look can name its own theme", () => {
+  const raw = looks();
+  raw.variants[1].payload = { theme: { name: "Harbour Lamps" } };
+  const night = packVariant(validatePack(raw).pack, "night");
+  assert.equal(night.payload.theme.name, "Harbour Lamps");
+  assert.equal(night.payload.background.name, "Quiet Bay · Night");
+});
+
+test("a manifest entry lists the names of its looks", () => {
+  const entry = { id: "bay", kind: "bundle", name: "Bay", url: "packs/bay.json" };
+  const res = validateManifest(
+    { schema: BANK_SCHEMA, packs: [{ ...entry, variants: ["Day", "Night", 3] }, { ...entry, id: "one" }] },
+    "https://example.com/manifest.json",
+  );
+  assert.deepEqual(res.manifest.packs.map(p => p.variants), [["Day", "Night"], []]);
 });

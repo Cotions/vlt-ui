@@ -408,6 +408,17 @@
 .pack-bank-sync:disabled { opacity: 0.6; cursor: default; }
 .pack-bank-note { font-size: 12px; color: var(--muted); white-space: nowrap; }
 .pack-bank-note:empty { display: none; }
+/* One style's looks to pick from (day, night, rain, ...) */
+.pack-looks { display: flex; flex-wrap: wrap; gap: 8px; }
+.pack-look {
+  padding: 8px 16px; border-radius: 9px; border: 1px solid var(--border);
+  background: var(--surface-2); color: var(--text-dim); font-size: var(--fs-sm); font-weight: 600; cursor: pointer;
+}
+.pack-look:hover { border-color: rgba(var(--glow-rgb), 0.4); color: var(--text); }
+.pack-look:focus-visible { outline: 2px solid var(--glow); outline-offset: 2px; }
+.pack-look.active { background: var(--accent); border-color: var(--accent); color: var(--on-accent); }
+.pack-look-count { margin-left: auto; font-size: 12px; font-weight: 600; color: var(--accent-text); }
+
 .pack-preview-colors { display: flex; align-items: center; gap: 6px; font-size: 12px; color: var(--muted); }
 .pack-preview-colors span { margin-right: 4px; }
 
